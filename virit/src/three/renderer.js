@@ -243,8 +243,17 @@ export class Renderer {
     this.wreckGeo = wreckModel();
   }
 
+  // high: bloom, 2048 shadows, retina; medium: 1024 shadows, no bloom; low: no shadows, 1x pixels
   setQuality(q) {
     this.quality = q;
+    this.gl.shadowMap.enabled = q !== 'low';
+    if (this.sun) {
+      this.sun.castShadow = q !== 'low';
+      const n = q === 'high' ? 2048 : 1024;
+      if (this.sun.shadow.mapSize.x !== n) { this.sun.shadow.mapSize.set(n, n); this.sun.shadow.map?.dispose(); this.sun.shadow.map = null; }
+    }
+    if (q !== 'high') this.composer = null;
+    this.scene?.traverse((o) => { if (o.material) [].concat(o.material).forEach((m) => { m.needsUpdate = true; }); });
     if (this.world) this.resize(this.w, this.h);
   }
 
@@ -252,7 +261,7 @@ export class Renderer {
     this.w = w; this.h = h;
     const hi = this.quality === 'high';
     const dpr = window.devicePixelRatio || 1;
-    this.dpr = hi ? Math.min(dpr, w * h > 1400000 ? 1.25 : 2) : Math.min(dpr, 1);
+    this.dpr = hi ? Math.min(dpr, w * h > 1400000 ? 1.25 : 2) : this.quality === 'medium' ? Math.min(dpr, 1.5) : 1;
     this.gl.setPixelRatio(this.dpr);
     this.gl.setSize(w, h, true);
     this.camera.aspect = w / h;
@@ -294,7 +303,8 @@ export class Renderer {
     const hemi = new THREE.HemisphereLight('#c9d6ff', '#4a3f30', photo ? 0.45 : 1.05);
     scene.add(hemi);
     const sun = new THREE.DirectionalLight('#fff1dc', photo ? 2.7 : 2.4);
-    sun.castShadow = true;
+    sun.castShadow = this.quality !== 'low';
+    this.gl.shadowMap.enabled = this.quality !== 'low';
     const hi = this.quality === 'high';
     sun.shadow.mapSize.set(hi ? 2048 : 1024, hi ? 2048 : 1024);
     sun.shadow.bias = -0.0006;

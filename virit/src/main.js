@@ -2,7 +2,7 @@
 import { World } from './world.js';
 import { AI } from './ai.js';
 import { Renderer } from './three/renderer.js';
-import { loadAssets } from './three/assets.js';
+import { loadAssets, credits } from './three/assets.js';
 import { Hud } from './hud.js';
 import { Input } from './input.js';
 import { Sfx } from './audio.js';
@@ -19,6 +19,7 @@ const store = {
   },
 };
 
+const QLABEL = { high: 'qHigh', medium: 'qMedium', low: 'qLow' };
 const DEFAULTS = { lang: null, sound: true, haptics: true, quality: 'high', faction: 'humans', difficulty: 'normal', size: 'medium', opponents: 1, speed: 1, seenHelp: false };
 const PING = { attack: '#ff5a3d', amove: '#ff5a3d', harvest: VIRIT.light, build: '#ffb627', move: '#7dff9a', rally: '#ffffff' };
 const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
@@ -100,6 +101,8 @@ class Game {
             <div class="menu-toggles">
               <button class="chipbtn" id="btnLang">${t('language')}: ${getLang().toUpperCase()}</button>
               <button class="chipbtn" id="btnSound">${t('sound')}: ${s.sound ? t('on') : t('off')}</button>
+              <button class="chipbtn" id="btnGfx">${t('graphics')}: ${t(QLABEL[s.quality] || 'qHigh')}</button>
+              <button class="chipbtn" id="btnCredits">${t('credits')}</button>
             </div>
           </div>
           <div class="menu-right">
@@ -127,6 +130,14 @@ class Game {
         </div>
       </section>
       <section class="screen dim" id="scr-end" hidden><div class="card end" id="endCard"></div></section>
+      <section class="screen dim" id="scr-credits" hidden>
+        <div class="card credits">
+          <h2>${t('credits')}</h2>
+          <p>${t('creditsIntro')}</p>
+          <ul class="credit-list" id="creditList"></ul>
+          <button class="primary" id="btnCreditsClose">${t('close')}</button>
+        </div>
+      </section>
       <section class="screen dim" id="scr-help" hidden>
         <div class="card help">
           <h2>${t('howTo')}</h2>
@@ -163,6 +174,15 @@ class Game {
       $('btnSound').textContent = label;
       $('btnSound2').textContent = label;
     };
+    on('btnGfx', () => {
+      const order = ['high', 'medium', 'low'];
+      this.settings.quality = order[(order.indexOf(this.settings.quality) + 1) % order.length];
+      this.save();
+      this.renderer.setQuality(this.settings.quality);
+      $('btnGfx').textContent = `${t('graphics')}: ${t(QLABEL[this.settings.quality])}`;
+    });
+    on('btnCredits', () => this.openCredits());
+    on('btnCreditsClose', () => this.showScreen('menu'));
     on('btnSound', sound);
     on('btnSound2', sound);
     for (const g of this.ui.querySelectorAll('.seg')) {
@@ -178,6 +198,17 @@ class Game {
         for (const x of g.children) x.setAttribute('aria-checked', String(x === b));
       });
     }
+  }
+
+  openCredits() {
+    this.showScreen('credits');
+    const list = this.ui.querySelector('#creditList');
+    if (list.childElementCount) return;
+    credits().then((c) => {
+      const rows = Object.values(c).sort((a, b) => (a.source || '').localeCompare(b.source || '') || a.title.localeCompare(b.title));
+      list.innerHTML = rows.map((r) => `<li><a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.title)}</a>
+        <span>${t('creditsBy')} ${esc(r.author || '—')} · <a href="${esc(r.licenseUrl || '#')}" target="_blank" rel="noopener">${esc(r.license)}</a> · ${esc(r.source || '')}</span></li>`).join('');
+    }).catch(() => { list.innerHTML = '<li>CREDITS.md</li>'; });
   }
 
   setLoading(f) {
