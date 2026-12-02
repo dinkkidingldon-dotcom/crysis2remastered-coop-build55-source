@@ -1,0 +1,16 @@
+{
+ "dirt_col": 2,
+ "mud_col": 2,
+ "burnt_col": 2,
+ "dirt_nrm": 2,
+ "mud_nrm": 2,
+ "burnt_nrm": 2,
+ "concrete_col": 2,
+ "asphalt_col": 2,
+ "grass_col": 2,
+ "concrete_nrm": 2,
+ "asphalt_nrm": 2,
+ "grass_nrm": 2,
+ "pavement_col": 2,
+ "pavement_nrm": 2
+}
