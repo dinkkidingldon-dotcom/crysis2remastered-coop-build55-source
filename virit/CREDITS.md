@@ -17,6 +17,7 @@ All assets below are used under their licenses. CC BY assets require attribution
 | [turret](https://sketchfab.com/3d-models/turret-17ddd845c3c548cfa706a65cda533284) (`bunker`) | [Eugene.V_cg](https://sketchfab.com/Eugene.V_cg) | Sketchfab | [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/) |
 | [Covered Car](https://polyhaven.com/a/covered_car) (`car`) | MP | Poly Haven | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | [Old Military Crate](https://polyhaven.com/a/old_military_crate) (`crate`) | Jack Mava | Poly Haven | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| [Ice Cluster2 (free)](https://sketchfab.com/3d-models/ice-cluster2-free-eb83bbed188e47bf9910b08e41e2956b) (`crystal`) | [chrismartin1337](https://sketchfab.com/chrismartin1337) | Sketchfab | [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/) |
 | [Dead Tree Trunk](https://polyhaven.com/a/dead_tree_trunk) (`dead_tree_a`) | Rob Tuytel | Poly Haven | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | [Dead Tree Trunk 02](https://polyhaven.com/a/dead_tree_trunk_02) (`dead_tree_b`) | Jenelle van Heerden, Rico Cilliers | Poly Haven | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | [Alien Eggs](https://sketchfab.com/3d-models/alien-eggs-a630aa96daf840fcb852283ebcecb0e7) (`egg_cluster`) | [James Stone](https://sketchfab.com/jamesstone) | Sketchfab | [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/) |

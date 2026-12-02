@@ -25,7 +25,9 @@
     { "key": "flesh_blob", "uid": "6357bbc094d54cf5ba150ef2951b3750", "tex": 1024 },
     { "key": "egg_cluster", "uid": "a630aa96daf840fcb852283ebcecb0e7", "tex": 512 },
     { "key": "egg_sack", "uid": "8383c98eff7141ee925291d9dfb8ebaa", "tex": 1024, "simplify": 0.25 },
-    { "key": "pod", "uid": "cf0078ced21e419f972eacec41a9c5c5", "tex": 1024 }
+    { "key": "pod", "uid": "cf0078ced21e419f972eacec41a9c5c5", "tex": 1024 },
+
+    { "key": "crystal", "uid": "eb83bbed188e47bf9910b08e41e2956b", "tex": 512, "simplify": 0.5, "simplifyError": 0.01 }
   ],
   "polyhaven": {
     "textures": [

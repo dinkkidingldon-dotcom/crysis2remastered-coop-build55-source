@@ -78,7 +78,7 @@ async function sketchfab(e) {
   run('metalrough', raw, mr);
   const opt = ['optimize', mr, out, '--compress', 'meshopt', '--texture-compress', 'webp', '--texture-size', String(e.tex || 1024), '--palette', 'false'];
   if (e.keepNodes) opt.push('--flatten', 'false', '--join', 'false', '--instance', 'false');
-  if (e.simplify) opt.push('--simplify-ratio', String(e.simplify), '--simplify-error', '0.002');
+  if (e.simplify) opt.push('--simplify-ratio', String(e.simplify), '--simplify-error', String(e.simplifyError || 0.002));
   run(...opt);
   console.log(`  ${e.key}: ${info.name} by ${credits[e.key].author} (${mb(raw)} -> ${mb(out)})`);
 }

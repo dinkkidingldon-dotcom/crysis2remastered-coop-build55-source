@@ -77,6 +77,7 @@ function allFiles() {
     if (d.parts) for (const p of d.parts) s.add(p[0]);
   }
   for (const list of Object.values(PROPS)) for (const f of list) s.add(f);
+  s.add('crystal');
   return [...s];
 }
 
@@ -463,6 +464,11 @@ export function makeBuilding(kind, colorIdx, size) {
 export function vehicleModel(kind) {
   const def = DEFS[kind];
   return def && gltfs.has(def.file) ? staticModel(def.file, def) : null;
+}
+
+// virit deposit: a photo-textured ice cluster, recoloured by the renderer's crystal shader
+export function crystalModel() {
+  return gltfs.has('crystal') ? staticModel('crystal', { h: 0.95 }) : null;
 }
 
 export function propModel(file) {
