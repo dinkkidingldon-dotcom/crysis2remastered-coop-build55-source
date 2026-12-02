@@ -9,6 +9,7 @@ import { Sfx } from './audio.js';
 import { initNative, haptic, setHaptics } from './native.js';
 import { t, setLang, getLang, detectLang } from './i18n.js';
 import { TICK, TILE, BUILDINGS, UNITS, WEAPONS, MAP_SIZES, VIRIT, FACTIONS } from './config.js';
+import { Menu, REGIONS, RICH_K, awardMatch, newProfile, levelOf } from './menu.js';
 
 const store = {
   get(k, d) {
@@ -22,7 +23,7 @@ const store = {
 const QLABEL = { high: 'qHigh', medium: 'qMedium', low: 'qLow' };
 // phones and tablets start on medium graphics: no bloom, smaller shadows, fewer pixels
 const COARSE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
-const DEFAULTS = { lang: null, sound: true, haptics: true, quality: COARSE ? 'medium' : 'high', faction: 'humans', difficulty: 'normal', size: 'medium', opponents: 1, speed: 1, seenHelp: false };
+const DEFAULTS = { lang: null, sound: true, haptics: true, quality: COARSE ? 'medium' : 'high', faction: 'humans', difficulty: 'normal', size: 'medium', opponents: 1, speed: 1, seenHelp: false, region: 'rust', profile: null };
 const PING = { attack: '#ff5a3d', amove: '#ff5a3d', harvest: VIRIT.light, build: '#ffb627', move: '#7dff9a', rally: '#ffffff' };
 const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -30,6 +31,7 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 class Game {
   constructor() {
     this.settings = { ...DEFAULTS, ...store.get('settings', {}) };
+    this.settings.profile = { ...newProfile(), ...(this.settings.profile || {}) };
     setLang(this.settings.lang || detectLang());
     this.canvas = document.getElementById('game');
     this.ui = document.getElementById('ui');
@@ -67,7 +69,6 @@ class Game {
       this.setLoading(null);
       this.state = 'menu';
       this.showScreen('menu');
-      this.startAttract();
     });
     this.frame = this.frame.bind(this);
     requestAnimationFrame(this.frame);
@@ -85,38 +86,52 @@ class Game {
     this.renderer.resize(w, h);
     if (this.world) this.renderer.clampCam();
     this.hud.resize();
+    this.menu?.layout();
   }
 
   // ---------- screens ----------
+  segHtml(key, opts) {
+    const s = this.settings;
+    return `<div class="seg" role="radiogroup" data-key="${key}">${opts.map(([v, label, sub]) =>
+      `<button role="radio" data-v="${v}" aria-checked="${String(s[key]) === String(v)}">${label}${sub ? `<small>${sub}</small>` : ''}</button>`).join('')}</div>`;
+  }
+
+  bindSegs(root) {
+    for (const g of root.querySelectorAll('.seg')) {
+      g.addEventListener('click', (e) => {
+        const b = e.target.closest('button');
+        if (!b) return;
+        this.click();
+        const key = g.dataset.key;
+        const raw = b.dataset.v;
+        this.settings[key] = typeof DEFAULTS[key] === 'number' ? Number(raw) : raw;
+        this.save();
+        for (const x of g.children) x.setAttribute('aria-checked', String(x === b));
+        if (key === 'faction' && this.menu) this.menu.mount(this.ui.querySelector('#scr-menu'));
+      });
+    }
+  }
+
+  click() { this.sfx.unlock(); this.sfx.play('click'); }
+
   buildMenus() {
     const s = this.settings;
-    const seg = (key, opts) => `<div class="seg" role="radiogroup" data-key="${key}">${opts.map(([v, label, sub]) =>
-      `<button role="radio" data-v="${v}" aria-checked="${String(s[key]) === String(v)}">${label}${sub ? `<small>${sub}</small>` : ''}</button>`).join('')}</div>`;
+    const seg = (key, opts) => this.segHtml(key, opts);
     const touch = matchMedia('(pointer: coarse)').matches;
     const helpRows = (touch ? t('helpTouch') : t('helpMouse')).map(([a, b]) => `<li><b>${esc(a)}</b><span>${esc(b)}</span></li>`).join('');
     this.ui.innerHTML = `
-      <section class="screen menu" id="scr-menu" hidden>
-        <div class="menu-card">
-          <div class="menu-left">
-            <div class="brand"><h1>VIRIT</h1><p class="tag">${t('tagline')}</p></div>
-            <p class="lore">${t('lore')}</p>
-            <div class="menu-actions">
-              <button class="primary big" id="btnPlay">${t('play')}</button>
-              <button class="ghost" id="btnHow">${t('howTo')}</button>
-            </div>
-            <div class="menu-toggles">
-              <button class="chipbtn" id="btnLang">${t('language')}: ${getLang().toUpperCase()}</button>
-              <button class="chipbtn" id="btnSound">${t('sound')}: ${s.sound ? t('on') : t('off')}</button>
-              <button class="chipbtn" id="btnGfx">${t('graphics')}: ${t(QLABEL[s.quality] || 'qHigh')}</button>
-              <button class="chipbtn" id="btnCredits">${t('credits')}</button>
-            </div>
+      <section class="screen menu2" id="scr-menu" hidden></section>
+      <section class="screen dim" id="scr-sheet" hidden><div class="card sheet"><div class="sheet-body"></div><button class="primary" id="btnSheetClose">${t('close')}</button></div></section>
+      <section class="screen dim" id="scr-settings" hidden>
+        <div class="card">
+          <h2>${t('m_settings')}</h2>
+          <div class="row">
+            <button class="chipbtn" id="btnLang">${t('language')}: ${getLang().toUpperCase()}</button>
+            <button class="chipbtn" id="btnSound">${t('sound')}: ${s.sound ? t('on') : t('off')}</button>
+            <button class="chipbtn" id="btnGfx">${t('graphics')}: ${t(QLABEL[s.quality] || 'qHigh')}</button>
+            <button class="chipbtn" id="btnHaptics">${t('m_haptics')}: ${s.haptics ? t('on') : t('off')}</button>
           </div>
-          <div class="menu-right">
-            <div class="opt"><label>${t('faction')}</label>${seg('faction', [['humans', t('humans'), t('humansSub')], ['infected', t('infected'), t('infectedSub')]])}</div>
-            <div class="opt"><label>${t('difficulty')}</label>${seg('difficulty', [['easy', t('easy')], ['normal', t('normal')], ['hard', t('hard')]])}</div>
-            <div class="opt"><label>${t('mapSize')}</label>${seg('size', [['small', t('small')], ['medium', t('medium')], ['large', t('large')]])}</div>
-            <div class="opt"><label>${t('opponents')}</label>${seg('opponents', [[1, '1'], [3, '3']])}</div>
-          </div>
+          <button class="primary" id="btnSettingsClose">${t('close')}</button>
         </div>
       </section>
       <section class="screen dim" id="scr-loading" hidden><div class="loading"><div class="spinner"></div><p id="load-msg">${t('generating')}</p><div class="load-bar" hidden><i></i></div></div></section>
@@ -156,9 +171,15 @@ class Game {
       </section>`;
     const $ = (id) => this.ui.querySelector('#' + id);
     const on = (id, fn) => $(id).addEventListener('click', (e) => { e.preventDefault(); this.sfx.unlock(); this.sfx.play('click'); fn(); });
-    on('btnPlay', () => this.start());
-    on('btnHow', () => this.openHelp());
     on('btnHow2', () => this.openHelp());
+    on('btnSheetClose', () => this.showScreen('menu'));
+    on('btnSettingsClose', () => this.showScreen('menu'));
+    on('btnHaptics', () => {
+      this.settings.haptics = !this.settings.haptics;
+      setHaptics(this.settings.haptics);
+      this.save();
+      $('btnHaptics').textContent = `${t('m_haptics')}: ${this.settings.haptics ? t('on') : t('off')}`;
+    });
     on('btnHelpClose', () => this.closeHelp());
     on('btnResume', () => this.resume());
     on('btnRestart', () => this.start());
@@ -170,7 +191,7 @@ class Game {
       this.save();
       this.hud = new Hud(this, this.hudEl);
       this.buildMenus();
-      this.showScreen('menu');
+      this.showScreen('settings');
     });
     const sound = () => {
       this.settings.sound = !this.settings.sound;
@@ -187,23 +208,21 @@ class Game {
       this.renderer.setQuality(this.settings.quality);
       $('btnGfx').textContent = `${t('graphics')}: ${t(QLABEL[this.settings.quality])}`;
     });
-    on('btnCredits', () => this.openCredits());
-    on('btnCreditsClose', () => this.showScreen('menu'));
+    on('btnCreditsClose', () => this.showScreen(this.state === 'menu' ? 'menu' : 'pause'));
     on('btnSound', sound);
     on('btnSound2', sound);
-    for (const g of this.ui.querySelectorAll('.seg')) {
-      g.addEventListener('click', (e) => {
-        const b = e.target.closest('button');
-        if (!b) return;
-        this.sfx.unlock();
-        this.sfx.play('click');
-        const key = g.dataset.key;
-        const raw = b.dataset.v;
-        this.settings[key] = typeof DEFAULTS[key] === 'number' ? Number(raw) : raw;
-        this.save();
-        for (const x of g.children) x.setAttribute('aria-checked', String(x === b));
-      });
-    }
+    this.bindSegs($('scr-pause'));
+    this.menu = new Menu(this);
+    this.menu.mount($('scr-menu'));
+  }
+
+  openSheet(kind) {
+    if (kind === 'settings') { this.showScreen('settings'); return; }
+    if (kind === 'credits') { this.openCredits(); return; }
+    const card = this.ui.querySelector('#scr-sheet .sheet-body');
+    card.innerHTML = this.menu.sheet(kind);
+    this.menu.bindSheet(card);
+    this.showScreen('sheet');
   }
 
   openCredits() {
@@ -227,7 +246,13 @@ class Game {
   }
 
   showScreen(name) {
-    for (const s of this.ui.querySelectorAll('.screen')) s.hidden = s.id !== 'scr-' + name;
+    const prev = this.screen;
+    this.screen = name;
+    // sheets, settings and credits open over the war table instead of replacing it
+    const over = this.state === 'menu' && ['sheet', 'settings', 'credits', 'help'].includes(name);
+    for (const s of this.ui.querySelectorAll('.screen')) s.hidden = s.id !== 'scr-' + name && !(over && s.id === 'scr-menu');
+    if (name === 'menu' && this.menu) { if (prev !== 'menu') this.menu.mount(this.ui.querySelector('#scr-menu')); else this.menu.layout(); }
+    else if (over && this.menu) this.menu.layout();
     this.hudEl.hidden = !(this.state === 'play');
     document.body.classList.toggle('in-game', this.state === 'play');
     if (this.renderer.world) this.onResize();
@@ -243,38 +268,6 @@ class Game {
     if (!this.settings.seenHelp) { this.settings.seenHelp = true; this.save(); }
     if (this.helpReturn) this.showScreen(this.helpReturn);
     else this.showScreen('none');
-  }
-
-  // ---------- attract mode behind the menu ----------
-  startAttract() {
-    const seed = (Math.random() * 4294967295) >>> 0;
-    const w = new World({ seed, size: MAP_SIZES.small, viewer: -1, players: [{ faction: 'humans', ai: 'normal', color: 0 }, { faction: 'infected', ai: 'normal', color: 1 }] });
-    w.ais = w.players.map((p) => new AI(w, p.id, 'normal'));
-    for (let i = 0; i < 60 * 150; i++) { w.tick(TICK); w.events.length = 0; if (w.result) break; }
-    this.world = w;
-    this.sel = [];
-    this.renderer.selection = this.sel;
-    this.renderer.ghost = null;
-    this.renderer.setWorld(w);
-    this.renderer.setZoom(17);
-    this.renderer.centerOn(w.map.pxW / 2, w.map.pxH / 2);
-    this.attract = { tx: w.map.pxW / 2, ty: w.map.pxH / 2, t: 0, age: 0 };
-  }
-
-  attractCam(dt) {
-    const a = this.attract, w = this.world, R = this.renderer;
-    if (!a) return;
-    a.t -= dt; a.age += dt;
-    if (a.t <= 0) {
-      a.t = 6;
-      const fighting = w.units.filter((u) => !u.dead && u.target && u.def.role !== 'worker');
-      const pick = fighting.length ? fighting[Math.floor(Math.random() * fighting.length)] : w.units[Math.floor(Math.random() * w.units.length)];
-      if (pick) { a.tx = pick.x; a.ty = pick.y; }
-    }
-    const { x: cx, y: cy } = R.viewCenter();
-    const k = 1 - Math.exp(-dt * 0.6);
-    R.centerOn(cx + (a.tx - cx) * k, cy + (a.ty - cy) * k);
-    if (w.result || a.age > 300) this.startAttract();
   }
 
   // ---------- match flow ----------
@@ -293,7 +286,8 @@ class Game {
     const players = [{ faction: s.faction, ai: null, color: 0 }];
     for (let i = 0; i < s.opponents; i++) players.push({ faction: i % 2 === 0 ? other : s.faction, ai: s.difficulty, color: i + 1 });
     const seed = (Math.random() * 4294967295) >>> 0;
-    const w = new World({ seed, size: MAP_SIZES[s.size] || MAP_SIZES.medium, players, viewer: 0 });
+    const reg = REGIONS.find((r) => r.id === s.region && !r.locked) || REGIONS[4];
+    const w = new World({ seed, size: MAP_SIZES[reg.size] || MAP_SIZES.medium, rich: RICH_K[reg.rich], players, viewer: 0 });
     w.ais = w.players.filter((p) => p.ai).map((p) => new AI(w, p.id, p.ai));
     this.world = w;
     this.sel = [];
@@ -343,7 +337,6 @@ class Game {
     this.setMode('normal');
     this.hud.hint(null);
     this.showScreen('menu');
-    this.startAttract();
   }
 
   onAppPause() {
@@ -378,12 +371,17 @@ class Game {
       [`${t('mined')} (${t(res)})`, Math.round(p.stats.mined)],
     ];
     if (p.faction === 'infected') rows.push([t('raised'), p.stats.raised]);
+    const s = this.settings;
+    const got = awardMatch(s.profile, { win, kills: p.stats.kills, mined: p.faction === 'humans' ? p.stats.mined : 0, difficulty: s.difficulty, opponents: s.opponents, faction: p.faction });
+    this.save();
+    const lv = levelOf(s.profile.xp);
     const card = this.ui.querySelector('#endCard');
     card.className = 'card end ' + (win ? 'win' : 'lose');
     card.innerHTML = `
       <h2>${win ? t('victory') : t('defeat')}</h2>
       <p>${win ? t('victoryText') : t('defeatText')}</p>
       <table>${rows.map(([a, b]) => `<tr><td>${esc(a)}</td><td>${esc(b)}</td></tr>`).join('')}</table>
+      <p class="earned">+${got.xp} XP · +${got.tokens} ${t('m_tokens')}${got.levelUp ? ` · <b>${t('m_newRank')}: ${esc(t('m_ranks')[lv.n - 1])}</b>` : ''}</p>
       <div class="row"><button class="primary" id="btnAgain">${t('playAgain')}</button><button class="ghost" id="btnMenu">${t('quit')}</button></div>`;
     card.querySelector('#btnAgain').addEventListener('click', () => { this.sfx.play('click'); this.start(); });
     card.querySelector('#btnMenu').addEventListener('click', () => { this.sfx.play('click'); this.toMenu(); });
@@ -797,7 +795,8 @@ class Game {
     const real = Math.min(0.1, Math.max(0, (now - this.last) / 1000));
     this.last = now;
     const w = this.world;
-    const running = w && (this.state === 'menu' || this.state === 'end' || (this.state === 'play' && !this.paused && !this.helpOpen));
+    // the menu covers the screen: the old battlefield is neither simulated nor drawn behind it
+    const running = w && (this.state === 'end' || (this.state === 'play' && !this.paused && !this.helpOpen));
     if (running) {
       const speed = this.state === 'play' ? this.settings.speed : 1;
       this.acc += real * speed;
@@ -811,12 +810,11 @@ class Game {
       if (steps >= 10) this.acc = 0;
     }
     this.input.update(real);
-    if (this.state === 'menu') this.attractCam(real);
     for (const a of this.alerts) a.t += real;
     while (this.alerts.length && this.alerts[0].t > 3) this.alerts.shift();
     this.renderer.alerts = this.alerts;
     if (this.mode === 'place') this.refreshGhost();
-    if (w && this.state !== 'loading') this.renderer.render(running ? real : 0);
+    if (w && this.state !== 'loading' && this.state !== 'menu') this.renderer.render(running ? real : 0);
     if (this.state === 'play') {
       this.hud.update(real);
       if (w.result && !this.paused) {

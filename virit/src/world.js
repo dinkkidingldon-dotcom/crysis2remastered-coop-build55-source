@@ -128,7 +128,7 @@ export class World {
     this.fieldMax = new Float32Array(n);
     for (const f of fields) {
       f.total = 0; f.max = 0;
-      for (const i of f.tiles) { this.fieldMax[i] = this.fieldAmt[i] = ECON.fieldMax * f.rich; f.total += this.fieldMax[i]; }
+      for (const i of f.tiles) { this.fieldMax[i] = this.fieldAmt[i] = ECON.fieldMax * f.rich * (opts.rich || 1); f.total += this.fieldMax[i]; }
       f.max = f.total;
     }
     this.fieldVersion = 0;
