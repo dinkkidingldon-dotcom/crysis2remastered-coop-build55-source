@@ -20,7 +20,9 @@ const store = {
 };
 
 const QLABEL = { high: 'qHigh', medium: 'qMedium', low: 'qLow' };
-const DEFAULTS = { lang: null, sound: true, haptics: true, quality: 'high', faction: 'humans', difficulty: 'normal', size: 'medium', opponents: 1, speed: 1, seenHelp: false };
+// phones and tablets start on medium graphics: no bloom, smaller shadows, fewer pixels
+const COARSE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+const DEFAULTS = { lang: null, sound: true, haptics: true, quality: COARSE ? 'medium' : 'high', faction: 'humans', difficulty: 'normal', size: 'medium', opponents: 1, speed: 1, seenHelp: false };
 const PING = { attack: '#ff5a3d', amove: '#ff5a3d', harvest: VIRIT.light, build: '#ffb627', move: '#7dff9a', rally: '#ffffff' };
 const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));

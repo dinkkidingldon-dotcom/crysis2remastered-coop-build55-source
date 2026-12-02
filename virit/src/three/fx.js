@@ -6,10 +6,12 @@ attribute float size;
 attribute vec4 rgba;
 varying vec4 vColor;
 uniform float uScale;
+uniform float uMaxPx;
 void main() {
   vColor = rgba;
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
-  gl_PointSize = size * uScale / max(0.1, -mv.z);
+  // big sprites cost fill rate on phones, so cap their size on screen
+  gl_PointSize = min(size * uScale / max(0.1, -mv.z), uMaxPx);
   gl_Position = projectionMatrix * mv;
 }`;
 const FRAG = `
@@ -37,7 +39,7 @@ export class Particles {
     g.setAttribute('rgba', new THREE.BufferAttribute(this.col, 4).setUsage(THREE.DynamicDrawUsage));
     g.setAttribute('size', new THREE.BufferAttribute(this.siz, 1).setUsage(THREE.DynamicDrawUsage));
     g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e6);
-    this.uniforms = { uScale: { value: 400 }, uSoft: { value: soft } };
+    this.uniforms = { uScale: { value: 400 }, uSoft: { value: soft }, uMaxPx: { value: 160 } };
     this.mat = new THREE.ShaderMaterial({
       vertexShader: VERT, fragmentShader: FRAG, uniforms: this.uniforms,
       transparent: true, depthWrite: false,

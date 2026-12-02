@@ -276,7 +276,7 @@ export class Renderer {
       this.composer.setSize(w, h);
     }
     const scale = (h * this.dpr) / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)));
-    if (this.fxAdd) { this.fxAdd.uniforms.uScale.value = scale; this.fxSmoke.uniforms.uScale.value = scale; this.fxProj.uniforms.uScale.value = scale; }
+    if (this.fxAdd) for (const f of [this.fxAdd, this.fxSmoke, this.fxProj]) { f.uniforms.uScale.value = scale; f.uniforms.uMaxPx.value = h * this.dpr * 0.22; }
     if (this.world) this.clampCam();
   }
 
@@ -471,8 +471,8 @@ export class Renderer {
     this.pings = [];
     this.buildings = new Map();
     // effects
-    this.fxAdd = new Particles(2500, true, 1.4);
-    this.fxSmoke = new Particles(1500, false, 1.2);
+    this.fxAdd = new Particles(1400, true, 1.4);
+    this.fxSmoke = new Particles(500, false, 1.2);
     this.fxProj = new Particles(400, true, 1.0);
     this.tracers = new Tracers(256);
     scene.add(this.fxSmoke.points, this.fxAdd.points, this.fxProj.points, this.tracers.lines);
@@ -701,19 +701,20 @@ export class Renderer {
     const R = r / TILE;
     const A = this.fxAdd, S = this.fxSmoke;
     A.spawn(X, Y + 0.3, Z, 0, 0, 0, 0.12, R * 2.4, 0, 1.3, 0.9, 0.5, 0.85, 0, 0);
-    const nF = big ? 26 : 12;
+    const nF = big ? 16 : 8;
     for (let i = 0; i < nF; i++) {
       const a = Math.random() * TAU, s = R * (2 + Math.random() * 4);
       A.spawn(X, Y + 0.2, Z, Math.cos(a) * s * 0.6, 1 + Math.random() * 2.5, Math.sin(a) * s * 0.6, 0.3 + Math.random() * 0.3, R * (0.55 + Math.random() * 0.5), R * 1.2, 1.2, 0.48 + Math.random() * 0.25, 0.12, 0.9, 3.5, 0);
     }
-    for (let i = 0; i < (big ? 14 : 6); i++) {
+    for (let i = 0; i < (big ? 10 : 4); i++) {
       const a = Math.random() * TAU, s = 6 + Math.random() * 6;
       A.spawn(X, Y + 0.2, Z, Math.cos(a) * s, 3 + Math.random() * 5, Math.sin(a) * s, 0.5 + Math.random() * 0.4, 0.12, 0, 1.6, 1.2, 0.6, 1, 1.2, 14);
     }
-    for (let i = 0; i < (big ? 16 : 7); i++) {
-      const a = Math.random() * TAU, s = R * (0.8 + Math.random() * 1.6);
-      const g = 0.14 + Math.random() * 0.1;
-      S.spawn(X + Math.cos(a) * R * 0.4, Y + 0.3, Z + Math.sin(a) * R * 0.4, Math.cos(a) * s, 0.8 + Math.random() * 1.2, Math.sin(a) * s, 1.4 + Math.random() * 1.4, R * 1.6, R * 1.8, g, g * 0.95, g * 0.9, 0.75, 1.4, -0.3);
+    // a short dust-and-smoke puff: it must not hide the fight
+    for (let i = 0; i < (big ? 6 : 3); i++) {
+      const a = Math.random() * TAU, s = R * (0.6 + Math.random() * 1.2);
+      const g = 0.2 + Math.random() * 0.1;
+      S.spawn(X + Math.cos(a) * R * 0.3, Y + 0.25, Z + Math.sin(a) * R * 0.3, Math.cos(a) * s, 0.6 + Math.random() * 0.8, Math.sin(a) * s, 0.8 + Math.random() * 0.7, R * 1.0, R * 0.9, g, g * 0.96, g * 0.92, 0.45, 1.6, -0.2);
     }
     this.decalAt(x, y, r * 1.1, '28,22,18', 0.55);
     const c = this.viewCenter();
@@ -748,9 +749,9 @@ export class Renderer {
           for (let i = 0; i < 4; i++) S.spawn(tX, tY, tZ, (Math.random() - 0.5) * 2, 1 + Math.random(), (Math.random() - 0.5) * 2, 0.4, 0.09, 0, 0.35, 0.08, 0.3, 1, 1, 9);
         } else if (wd.kind === 'shell' || wd.kind === 'arc') {
           A.spawn(X, Y, Z, 0, 0, 0, 0.08, wd.kind === 'arc' ? 0.8 : 0.55, 0, 1.5, 1.0, 0.45, 1, 0, 0);
-          for (let i = 0; i < 4; i++) S.spawn(X, Y, Z, Math.cos(e.a) * 1.5 + (Math.random() - 0.5), 0.5, Math.sin(e.a) * 1.5 + (Math.random() - 0.5), 1.2, 0.4, 0.9, 0.5, 0.48, 0.44, 0.6, 1.5, -0.2);
+          for (let i = 0; i < 2; i++) S.spawn(X, Y, Z, Math.cos(e.a) * 1.5 + (Math.random() - 0.5), 0.5, Math.sin(e.a) * 1.5 + (Math.random() - 0.5), 0.8, 0.3, 0.5, 0.5, 0.48, 0.44, 0.45, 1.5, -0.2);
         } else if (wd.kind === 'missile') {
-          for (let i = 0; i < 3; i++) S.spawn(X, Y, Z, -Math.cos(e.a) * 1.5, 0.3, -Math.sin(e.a) * 1.5, 0.8, 0.3, 0.7, 0.55, 0.53, 0.5, 0.6, 1.5, 0);
+          for (let i = 0; i < 2; i++) S.spawn(X, Y, Z, -Math.cos(e.a) * 1.5, 0.3, -Math.sin(e.a) * 1.5, 0.6, 0.25, 0.5, 0.55, 0.53, 0.5, 0.45, 1.5, 0);
         }
         break;
       }
@@ -771,7 +772,7 @@ export class Renderer {
         if (e.vehicle) {
           this.explosion(e.x, e.y, e.r * 1.3, true);
           this.wrecks.push({ X, Z, a: e.a || 0, t: 40, s: Math.max(0.8, e.r / TILE / 0.5) });
-          this.smokers.push({ x: e.x, y: e.y, t: 7, rate: 0.12, acc: 0, fire: true, spread: 0.3 });
+          this.smokers.push({ x: e.x, y: e.y, t: 4, rate: 0.22, acc: 0, fire: true, spread: 0.3 });
           this.decalAt(e.x, e.y, e.r * 1.4, '20,18,16', 0.7);
         } else if (UNITS[e.kind].faction === 'infected') {
           for (let i = 0; i < 12; i++) { const a = Math.random() * TAU, s = 1 + Math.random() * 2; S.spawn(X, Y, Z, Math.cos(a) * s, 1 + Math.random() * 2, Math.sin(a) * s, 0.7, 0.12, 0.05, 0.45, 0.12, 0.4, 1, 1.5, 9); }
@@ -784,10 +785,10 @@ export class Renderer {
       }
       case 'destroyed': {
         const s = e.size * TILE;
-        for (let i = 0; i < 6; i++) {
-          this.timers.push({ t: i * 0.12, fn: () => this.explosion(e.x + (Math.random() - 0.5) * s * 0.7, e.y + (Math.random() - 0.5) * s * 0.7, 20 + Math.random() * 14, true) });
+        for (let i = 0; i < 4; i++) {
+          this.timers.push({ t: i * 0.15, fn: () => this.explosion(e.x + (Math.random() - 0.5) * s * 0.7, e.y + (Math.random() - 0.5) * s * 0.7, 20 + Math.random() * 14, true) });
         }
-        this.smokers.push({ x: e.x, y: e.y, t: 12, rate: 0.06, acc: 0, fire: true, spread: e.size * 0.4 });
+        this.smokers.push({ x: e.x, y: e.y, t: 6, rate: 0.14, acc: 0, fire: true, spread: e.size * 0.4 });
         for (let i = 0; i < 12; i++) this.decalAt(e.x + (Math.random() - 0.5) * s, e.y + (Math.random() - 0.5) * s, 10 + Math.random() * 14, '24,20,18', 0.6);
         break;
       }
@@ -847,7 +848,7 @@ export class Renderer {
         const X = s.x / TILE + (Math.random() - 0.5) * (s.spread || 0.2) * 2, Z = s.y / TILE + (Math.random() - 0.5) * (s.spread || 0.2) * 2;
         const Y = this.hAt(s.x, s.y) + 0.3;
         const g = 0.1 + Math.random() * 0.06;
-        S.spawn(X, Y, Z, 0.3, 1 + Math.random() * 0.6, 0.1, 2.5 + Math.random(), 0.35, 0.9, g, g, g * 0.95, 0.7 * Math.min(1, s.t / 2), 0.6, -0.15);
+        S.spawn(X, Y, Z, 0.3, 1 + Math.random() * 0.6, 0.1, 1.6 + Math.random() * 0.6, 0.3, 0.5, g, g, g * 0.95, 0.5 * Math.min(1, s.t / 2), 0.6, -0.15);
         if (s.fire && Math.random() < 0.5) A.spawn(X, Y, Z, 0, 0.8, 0, 0.5, 0.3, 0.3, 1.4, 0.5, 0.1, 1, 1, -0.3);
       }
     }
@@ -1050,11 +1051,11 @@ export class Renderer {
       if (o.spinGlow && o.kind === 'purifier') o.spinGlow.position.y = o.spinBase + Math.sin(t * 2) * 0.25;
       // damage smoke and fire
       const f = b.hp / b.maxHp;
-      if (b.built && f < 0.6 && this.vis(b.x, b.y) && Math.random() < dt * (f < 0.3 ? 14 : 6)) {
+      if (b.built && f < 0.6 && this.vis(b.x, b.y) && Math.random() < dt * (f < 0.3 ? 5 : 2)) {
         const X = b.x / TILE + (Math.random() - 0.5) * b.size * 0.6, Z = b.y / TILE + (Math.random() - 0.5) * b.size * 0.6;
         const Y = o.y + (o.h || 1) * 0.7;
         const gcol = 0.12 + Math.random() * 0.05;
-        this.fxSmoke.spawn(X, Y, Z, 0.3, 1 + Math.random() * 0.5, 0.1, 2.6, 0.35, 0.8, gcol, gcol, gcol, 0.65, 0.7, -0.1);
+        this.fxSmoke.spawn(X, Y, Z, 0.3, 1 + Math.random() * 0.5, 0.1, 1.8, 0.3, 0.5, gcol, gcol, gcol, 0.5, 0.7, -0.1);
         if (f < 0.3) this.fxAdd.spawn(X, Y - 0.2, Z, 0, 0.7, 0, 0.5, 0.35, 0.2, 1.4, 0.5, 0.1, 1, 1, -0.3);
       }
       if (o.infected && b.built && this.vis(b.x, b.y) && Math.random() < dt * 1.5) {
@@ -1205,7 +1206,7 @@ export class Renderer {
         if (Math.random() < dt * 25) this.fxAdd.spawn(X, Y, Z, 0, -0.5, 0, 0.3, 0.1, 0, c[0], c[1], c[2], 0.8, 1, 3);
       } else if (p.kind === 'missile') {
         P.spawn(X, Y, Z, 0, 0, 0, 0.02, 0.3, 0, 1.6, 1.0, 0.4, 1, 0, 0);
-        if (Math.random() < dt * 40) this.fxSmoke.spawn(X, Y, Z, 0, 0.1, 0, 0.9, 0.15, 0.5, 0.55, 0.53, 0.5, 0.55, 2, 0);
+        if (Math.random() < dt * 25) this.fxSmoke.spawn(X, Y, Z, 0, 0.1, 0, 0.6, 0.12, 0.3, 0.55, 0.53, 0.5, 0.45, 2, 0);
       } else {
         P.spawn(X, Y, Z, 0, 0, 0, 0.02, p.kind === 'arc' ? 0.3 : 0.2, 0, 1.6, 1.2, 0.5, 1, 0, 0);
         if (p.kind === 'arc' && Math.random() < dt * 30) this.fxSmoke.spawn(X, Y, Z, 0, 0, 0, 0.7, 0.12, 0.35, 0.5, 0.48, 0.45, 0.4, 2, 0);
@@ -1390,6 +1391,14 @@ export class Renderer {
     const sc = this.sun.shadow.camera;
     sc.left = -span; sc.right = span; sc.top = span; sc.bottom = -span; sc.near = 1; sc.far = 80;
     sc.updateProjectionMatrix();
+    // below 'high' the shadow map is redrawn every other frame unless the view moved
+    const sm = this.gl.shadowMap;
+    if (sm.enabled) {
+      const k = t.x * 1000 + t.z * 7 + this.dist;
+      sm.autoUpdate = false;
+      sm.needsUpdate = this.quality === 'high' || k !== this.shadowKey || (this.shadowTick = (this.shadowTick || 0) + 1) % 2 === 0;
+      this.shadowKey = k;
+    }
     this.waterN.offset.set(this.time * 0.012, this.time * 0.008);
     this.syncUnits(dt);
     this.syncBuildings(dt);
