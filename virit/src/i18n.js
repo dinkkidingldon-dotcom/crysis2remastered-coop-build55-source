@@ -97,6 +97,7 @@ const STR = {
     amoveHint: 'Коснитесь цели наступления',
     eliminated: 'Игрок выбыл',
     generating: 'Генерация карты…',
+    loadingAssets: 'Загрузка моделей и текстур',
     noWorkers: 'Выберите рабочего',
     helpTouch: [
       ['Касание юнита', 'выбрать его; двойное касание — всех таких на экране'],
@@ -207,6 +208,7 @@ const STR = {
     amoveHint: 'Tap where to advance',
     eliminated: 'A player was eliminated',
     generating: 'Generating map…',
+    loadingAssets: 'Loading models and textures',
     noWorkers: 'Select a worker',
     helpTouch: [
       ['Tap a unit', 'select it; double-tap selects all of that type on screen'],

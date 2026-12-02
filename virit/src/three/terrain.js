@@ -168,6 +168,37 @@ export class Terrain {
     // texture coordinates: the plane UVs already span the extended area (v flipped by PlaneGeometry)
   }
 
+  // Weights of the photographic ground layers, CR samples per tile over the extended area:
+  // R dirt, G rock, B mud (shores), A burnt (virit-poisoned ground). Grass fills the rest.
+  buildSplat() {
+    const { W, H, fields, fbm } = this;
+    const CR = 4, w = W * CR, h = H * CR;
+    const data = new Uint8Array(w * h * 4);
+    for (let cy = 0; cy < h; cy++) for (let cx = 0; cx < w; cx++) {
+      const fx = (cx + 0.5) / CR, fy = (cy + 0.5) / CR;
+      const X = fx - BORDER, Z = fy - BORDER;
+      const hh = this.heightAt(X, Z);
+      const hx = this.heightAt(X + 0.25, Z) - this.heightAt(X - 0.25, Z);
+      const hz = this.heightAt(X, Z + 0.25) - this.heightAt(X, Z - 0.25);
+      const slope = Math.hypot(hx, hz) * 2;
+      const n1 = fbm(fx * 0.12, fy * 0.12, 4), n2 = fbm(fx * 0.5 + 9, fy * 0.5, 3);
+      const wtr = this.sample(fields.water, fx, fy);
+      const rock = clamp(smoothstep(0.3, 1.0, slope) + smoothstep(0.8, 1.5, hh) * 0.7, 0, 1);
+      const mud = smoothstep(0.04, 0.3, wtr) * (1 - rock);
+      const burnt = smoothstep(0.08, 0.4, this.sample(fields.corrupt, fx, fy)) * 0.9 * (1 - rock);
+      let dirt = clamp(smoothstep(0.56, 0.34, n1) * 0.85 + smoothstep(0.6, 0.8, n2) * 0.45, 0, 1);
+      dirt *= (1 - rock) * (1 - mud) * (1 - burnt);
+      const o = (cy * w + cx) * 4;
+      data[o] = dirt * 255; data[o + 1] = rock * 255; data[o + 2] = mud * 255; data[o + 3] = burnt * 255;
+    }
+    const t = new THREE.DataTexture(data, w, h, THREE.RGBAFormat, THREE.UnsignedByteType);
+    t.magFilter = THREE.LinearFilter;
+    t.minFilter = THREE.LinearFilter;
+    t.needsUpdate = true;
+    this.splat = t;
+    return t;
+  }
+
   // props: boulders and crags on rock, trees on the slopes, ruins and wrecks out of the way
   scatter(world, starts) {
     const map = this.map, rand = mulberry32((map.seed || 7) ^ 0xbeef);

@@ -971,7 +971,7 @@ export class World {
     const mx = src.x + Math.cos(ang) * reach, my = src.y + Math.sin(ang) * reach;
     if (src.type === 'unit') src.firing = 0.12;
     const wname = src.def.weapon;
-    this.emit('shot', { w: wname, x: mx, y: my, tx: t.x, ty: t.y, owner: src.owner, a: ang });
+    this.emit('shot', { w: wname, x: mx, y: my, tx: t.x, ty: t.y, owner: src.owner, a: ang, id: src.id });
     switch (w.kind) {
       case 'melee':
         this.damage(t, w.dmg, src.owner, w, src);

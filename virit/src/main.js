@@ -2,6 +2,7 @@
 import { World } from './world.js';
 import { AI } from './ai.js';
 import { Renderer } from './three/renderer.js';
+import { loadAssets } from './three/assets.js';
 import { Hud } from './hud.js';
 import { Input } from './input.js';
 import { Sfx } from './audio.js';
@@ -55,8 +56,16 @@ class Game {
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.onAppPause(); });
     initNative(this);
     this.buildMenus();
-    this.showScreen('menu');
-    this.startAttract();
+    // models and textures first, then the menu with a live battle behind it
+    this.state = 'boot';
+    this.showScreen('loading');
+    this.setLoading(0);
+    loadAssets((f) => this.setLoading(f), this.settings.quality).catch((err) => console.warn('assets', err)).finally(() => {
+      this.setLoading(null);
+      this.state = 'menu';
+      this.showScreen('menu');
+      this.startAttract();
+    });
     this.frame = this.frame.bind(this);
     requestAnimationFrame(this.frame);
   }
@@ -101,7 +110,7 @@ class Game {
           </div>
         </div>
       </section>
-      <section class="screen dim" id="scr-loading" hidden><div class="loading"><div class="spinner"></div><p>${t('generating')}</p></div></section>
+      <section class="screen dim" id="scr-loading" hidden><div class="loading"><div class="spinner"></div><p id="load-msg">${t('generating')}</p><div class="load-bar" hidden><i></i></div></div></section>
       <section class="screen dim" id="scr-pause" hidden>
         <div class="card">
           <h2>${t('paused')}</h2>
@@ -169,6 +178,15 @@ class Game {
         for (const x of g.children) x.setAttribute('aria-checked', String(x === b));
       });
     }
+  }
+
+  setLoading(f) {
+    const msg = this.ui.querySelector('#load-msg'), bar = this.ui.querySelector('.load-bar');
+    if (!msg) return;
+    if (f == null) { msg.textContent = t('generating'); bar.hidden = true; return; }
+    msg.textContent = `${t('loadingAssets')} · ${Math.round(f * 100)}%`;
+    bar.hidden = false;
+    bar.firstChild.style.width = `${Math.round(f * 100)}%`;
   }
 
   showScreen(name) {

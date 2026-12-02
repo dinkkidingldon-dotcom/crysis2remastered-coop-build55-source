@@ -1,8 +1,9 @@
 // Builds the game.
-//   node scripts/build.mjs           -> www/ (Capacitor web assets: index.html, main.js, style.css, fonts/)
+//   node scripts/build.mjs           -> www/ (Capacitor web assets: index.html, main.js, style.css, fonts/, assets/)
+// Models and textures come from public/ (see scripts/fetch-assets.mjs) and are copied to www/assets/.
 //   node scripts/build.mjs --single  -> dist/virit.html (one self-contained page, fonts inlined)
 import { build } from 'esbuild';
-import { readFileSync, writeFileSync, mkdirSync, rmSync, copyFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, rmSync, copyFileSync, cpSync, existsSync } from 'node:fs';
 import { dirname, join, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -81,6 +82,7 @@ ${BODY}
   mkdirSync(join(out, 'fonts'), { recursive: true });
   const fonts = fontFaces(false);
   for (const f of fonts.files) copyFileSync(f, join(out, 'fonts', basename(f)));
+  if (existsSync(join(root, 'public'))) cpSync(join(root, 'public'), join(out, 'assets'), { recursive: true });
   writeFileSync(join(out, 'main.js'), js);
   writeFileSync(join(out, 'style.css'), minifyCss(fonts.css) + css);
   writeFileSync(join(out, 'index.html'), `<!doctype html>

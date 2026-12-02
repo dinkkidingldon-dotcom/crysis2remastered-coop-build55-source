@@ -10,6 +10,8 @@ import { TILE, UNITS, BUILDINGS, WEAPONS, VIRIT, SLOT_COLORS } from '../config.j
 import { Terrain, BORDER, detailTexture, veinTexture, waterNormals } from './terrain.js';
 import { getModel, crystalCluster, decorModels, wreckModel, corpseModels } from './models.js';
 import { Particles, Tracers } from './fx.js';
+import { U, withFow } from './shared.js';
+import { DEFS, env, hasModel, isAnimated, makeActor, makeBuilding, vehicleModel, propModel, PROPS, teamMaterial, actorHeight, ASSET_ROOT, measure } from './assets.js';
 
 const TAU = Math.PI * 2;
 const rgb = (h) => { const c = new THREE.Color(h); return [c.r, c.g, c.b]; };
@@ -17,50 +19,14 @@ const tmpM = new THREE.Matrix4(), tmpM2 = new THREE.Matrix4(), tmpQ = new THREE.
 const tmpV = new THREE.Vector3(), tmpS = new THREE.Vector3(), tmpC = new THREE.Color();
 const UP = new THREE.Vector3(0, 1, 0);
 
-// uniforms shared by every material that takes part in fog of war
-const U = {
-  uFow: { value: null }, uMapSize: { value: new THREE.Vector2(64, 64) }, uTime: { value: 0 },
-  uWeb: { value: null }, uVein: { value: null }, uDetail: { value: null }, uDecal: { value: null },
-};
-
-function withFow(mat, key = 'fow', extraFrag = null) {
-  mat.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, U);
-    sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform vec2 uMapSize;\nvarying vec2 vFowUv;\nvarying vec2 vWorldXZ;')
-      .replace('#include <project_vertex>', `#include <project_vertex>
-        vec4 fowWp = vec4(transformed, 1.0);
-        #ifdef USE_INSTANCING
-          fowWp = instanceMatrix * fowWp;
-        #endif
-        fowWp = modelMatrix * fowWp;
-        vWorldXZ = fowWp.xz;
-        vFowUv = fowWp.xz / uMapSize;`);
-    sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', `#include <common>
-        uniform sampler2D uFow; uniform vec2 uMapSize; uniform float uTime;
-        uniform sampler2D uWeb; uniform sampler2D uVein; uniform sampler2D uDetail; uniform sampler2D uDecal;
-        varying vec2 vFowUv; varying vec2 vWorldXZ;
-        float fowAt(vec2 uv) {
-          vec2 e = min(uv, 1.0 - uv);
-          float inside = smoothstep(-0.004, 0.004, min(e.x, e.y));
-          return mix(0.5, texture2D(uFow, clamp(uv, 0.0, 1.0)).r, inside);
-        }`)
-      .replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.rgb *= fowAt(vFowUv);');
-    if (extraFrag) sh.fragmentShader = extraFrag(sh.fragmentShader);
-  };
-  mat.customProgramCacheKey = () => key;
-  return mat;
-}
-
 // terrain: detail grain, decals (scorch marks), and the Weave drawn as glowing veins
-const terrainFrag = (fs) => fs
+const terrainFrag = (fs, photo = false) => fs
   .replace('#include <map_fragment>', `#include <map_fragment>
     float webGlow = 0.0;
     {
-      float d1 = texture2D(uDetail, vWorldXZ * 0.45).r;
+      ${photo ? '' : `float d1 = texture2D(uDetail, vWorldXZ * 0.45).r;
       float d2 = texture2D(uDetail, vWorldXZ * 1.9).r;
-      diffuseColor.rgb *= 0.74 + d1 * 0.36 + (d2 - 0.5) * 0.2;
+      diffuseColor.rgb *= 0.74 + d1 * 0.36 + (d2 - 0.5) * 0.2;`}
       vec2 muv = vFowUv;
       if (muv.x >= 0.0 && muv.y >= 0.0 && muv.x <= 1.0 && muv.y <= 1.0) {
         diffuseColor.rgb *= texture2D(uDecal, vec2(muv.x, 1.0 - muv.y)).rgb;
@@ -80,6 +46,61 @@ const terrainFrag = (fs) => fs
     }`)
   .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
     totalEmissiveRadiance += vec3(0.62, 0.2, 1.0) * webGlow * (0.55 + 0.45 * sin(uTime * 2.1 + vWorldXZ.x * 0.6 + vWorldXZ.y * 0.45));`);
+
+
+// photographic ground: five Poly Haven layers in texture arrays, mixed by the splat weights with a
+// height-aware blend, plus their normal maps and per-layer roughness
+const groundVert = (vs) => vs
+  .replace('#include <common>', '#include <common>\nvarying vec3 vWN;')
+  .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nvWN = objectNormal;');
+const groundFrag = (fs) => fs
+  .replace('#include <common>', `#include <common>
+    uniform sampler2DArray uGCol; uniform sampler2DArray uGNrm; uniform sampler2D uSplat;
+    uniform vec4 uSplatRect; uniform float uGScale;
+    varying vec3 vWN;
+    vec4 gW0 = vec4(1.0, 0.0, 0.0, 0.0); float gW1 = 0.0; vec2 gUv = vec2(0.0);`)
+  .replace('#include <map_fragment>', `{
+      vec4 sp = texture(uSplat, (vWorldXZ - uSplatRect.xy) / uSplatRect.zw);
+      vec2 guv = vWorldXZ * uGScale;
+      gUv = guv;
+      vec3 cg = texture(uGCol, vec3(guv, 0.0)).rgb;
+      cg = mix(cg, texture(uGCol, vec3(vWorldXZ * uGScale * 0.31 + vec2(0.31, 0.77), 0.0)).rgb, 0.4);
+      vec3 cd = texture(uGCol, vec3(guv, 1.0)).rgb;
+      vec3 cr = texture(uGCol, vec3(guv * 0.8, 2.0)).rgb;
+      vec3 cm = texture(uGCol, vec3(guv, 3.0)).rgb;
+      vec3 cb = texture(uGCol, vec3(guv, 4.0)).rgb;
+      float wg = max(0.0, 1.0 - sp.r - sp.g - sp.b - sp.a);
+      vec3 L = vec3(0.333);
+      float hg = dot(cg, L) + wg * 1.6, hd = dot(cd, L) + sp.r * 1.6, hr = dot(cr, L) + sp.g * 1.6, hm = dot(cm, L) + sp.b * 1.6, hb = dot(cb, L) + sp.a * 1.6;
+      float top = max(max(max(hg, hd), max(hr, hm)), hb) - 0.3;
+      float bg = max(hg - top, 0.0) * step(0.004, wg), bd = max(hd - top, 0.0) * step(0.004, sp.r);
+      float br = max(hr - top, 0.0) * step(0.004, sp.g), bm = max(hm - top, 0.0) * step(0.004, sp.b), bb = max(hb - top, 0.0) * step(0.004, sp.a);
+      float bs = bg + bd + br + bm + bb + 1e-4;
+      gW0 = vec4(bg, bd, br, bm) / bs; gW1 = bb / bs;
+      vec3 col = cg * gW0.x + cd * gW0.y + cr * gW0.z + cm * gW0.w + cb * gW1;
+      col = mix(col, col * vec3(0.78, 0.66, 0.86), gW1);
+      col *= 0.8 + texture2D(uDetail, vWorldXZ * 0.045).r * 0.4;
+      diffuseColor.rgb *= col;
+    }
+    #include <map_fragment>`)
+  .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+    roughnessFactor = dot(gW0, vec4(0.96, 0.94, 0.84, 0.6)) + gW1 * 0.92;`)
+  .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+    {
+      vec3 nt = (texture(uGNrm, vec3(gUv, 0.0)).xyz * 2.0 - 1.0) * gW0.x
+        + (texture(uGNrm, vec3(gUv, 1.0)).xyz * 2.0 - 1.0) * gW0.y
+        + (texture(uGNrm, vec3(gUv * 0.8, 2.0)).xyz * 2.0 - 1.0) * gW0.z
+        + (texture(uGNrm, vec3(gUv, 3.0)).xyz * 2.0 - 1.0) * gW0.w
+        + (texture(uGNrm, vec3(gUv, 4.0)).xyz * 2.0 - 1.0) * gW1;
+      nt.xy *= 1.3;
+      vec3 Ng = normalize(vWN);
+      vec3 T = normalize(vec3(1.0, 0.0, 0.0) - Ng * Ng.x);
+      vec3 B = cross(Ng, T);
+      vec3 Nw = normalize(T * nt.x + B * nt.y + Ng * max(nt.z, 0.05));
+      normal = normalize((viewMatrix * vec4(Nw, 0.0)).xyz);
+    }`);
+
+const DECOR_CHUNK = 12; // tiles per decor culling cell
 
 class Batch {
   constructor(scene, geo, mat, shadow, cap = 16) {
@@ -208,10 +229,19 @@ export class Renderer {
     this.scene = scene;
     scene.background = new THREE.Color('#0d0c11');
     scene.fog = new THREE.Fog('#16141c', 55, 150);
-    // light
-    const hemi = new THREE.HemisphereLight('#c9d6ff', '#4a3f30', 1.05);
+    // light: image-based ambient from the sky HDRI when it is loaded, a sun for shadows
+    const photo = !!(env.ground && env.hdr);
+    if (env.hdr && !this.envTex) {
+      const pm = new THREE.PMREMGenerator(this.gl);
+      env.hdr.mapping = THREE.EquirectangularReflectionMapping;
+      this.envTex = pm.fromEquirectangular(env.hdr).texture;
+      pm.dispose();
+    }
+    scene.environment = this.envTex || null;
+    scene.environmentIntensity = 0.6;
+    const hemi = new THREE.HemisphereLight('#c9d6ff', '#4a3f30', photo ? 0.45 : 1.05);
     scene.add(hemi);
-    const sun = new THREE.DirectionalLight('#fff1dc', 2.4);
+    const sun = new THREE.DirectionalLight('#fff1dc', photo ? 2.7 : 2.4);
     sun.castShadow = true;
     const hi = this.quality === 'high';
     sun.shadow.mapSize.set(hi ? 2048 : 1024, hi ? 2048 : 1024);
@@ -222,7 +252,15 @@ export class Renderer {
     // terrain
     const terrain = new Terrain(world);
     this.terrain = terrain;
-    const tmat = withFow(new THREE.MeshStandardMaterial({ map: terrain.texture, roughness: 0.94, metalness: 0 }), 'terrain', terrainFrag);
+    let tmat;
+    if (photo) {
+      U.uGCol.value = env.ground.col;
+      U.uGNrm.value = env.ground.nrm;
+      U.uSplat.value = terrain.buildSplat();
+      U.uSplatRect.value.set(-BORDER, -BORDER, terrain.W, terrain.H);
+      tmat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.92, metalness: 0 });
+      withFow(tmat, 'ground', (fs) => terrainFrag(groundFrag(fs), true), groundVert);
+    } else tmat = withFow(new THREE.MeshStandardMaterial({ map: terrain.texture, roughness: 0.94, metalness: 0 }), 'terrain', terrainFrag);
     const tmesh = new THREE.Mesh(terrain.geo, tmat);
     tmesh.receiveShadow = true;
     scene.add(tmesh);
@@ -257,6 +295,36 @@ export class Renderer {
     const items = terrain.scatter(world, world.players.map((p) => p.start).filter(Boolean));
     for (const [k, list] of Object.entries(items)) {
       if (!list.length) continue;
+      const files = (PROPS[k] || []).filter((f) => propModel(f));
+      if (files.length) {
+        // photo-scanned props: spread the spots over the variants of this kind
+        // split into map chunks so instanced batches can be frustum culled
+        files.forEach((f, fi) => {
+          const chunks = new Map();
+          list.forEach((it, i) => {
+            if (i % files.length !== fi) return;
+            const key = Math.floor(it[0] / DECOR_CHUNK) + ',' + Math.floor(it[2] / DECOR_CHUNK);
+            if (!chunks.has(key)) chunks.set(key, []);
+            chunks.get(key).push(it);
+          });
+          const parts = propModel(f).parts.map((part) => ({ geo: part.geo, mat: teamMaterial(part.mat, 0, { tint: '#ffffff', tintAmt: 0 }) }));
+          for (const mine of chunks.values()) {
+            for (const part of parts) {
+              const b = new Batch(scene, part.geo, part.mat, k !== 'bush', mine.length);
+              for (const [x, y, z, a, sc] of mine) {
+                tmpM.compose(tmpV.set(x, y, z), tmpQ.setFromAxisAngle(UP, a), tmpS.set(sc, sc, sc));
+                b.push(tmpM);
+              }
+              b.end();
+              b.mesh.instanceMatrix.setUsage(THREE.StaticDrawUsage);
+              b.mesh.computeBoundingSphere();
+              b.mesh.frustumCulled = true;
+              this.decorBatches.push(b);
+            }
+          }
+        });
+        continue;
+      }
       const b = new Batch(scene, this.decor[k], this.mats.body, k !== 'bush', list.length);
       for (const [x, y, z, a, s] of list) {
         tmpM.compose(tmpV.set(x, y, z), tmpQ.setFromAxisAngle(UP, a), tmpS.set(s, s, s));
@@ -268,6 +336,19 @@ export class Renderer {
     }
     // dynamic batches
     this.unitBatches = new Map();
+    this.actors = new Map();
+    this.dying = [];
+    this.corpseActor = new WeakMap();
+    this.lastShot = new Map();
+    if (photo && !this.concreteTex) {
+      this.concreteTex = new THREE.TextureLoader().load(`${ASSET_ROOT}tex/concrete_col.webp`);
+      this.concreteTex.colorSpace = THREE.SRGBColorSpace;
+      this.concreteTex.wrapS = this.concreteTex.wrapT = THREE.RepeatWrapping;
+      this.concreteTex.anisotropy = 4;
+      this.concreteNrm = new THREE.TextureLoader().load(`${ASSET_ROOT}tex/concrete_nrm.webp`);
+      this.concreteNrm.wrapS = this.concreteNrm.wrapT = THREE.RepeatWrapping;
+    }
+    this.padMat = this.concreteTex ? withFow(new THREE.MeshStandardMaterial({ map: this.concreteTex, normalMap: this.concreteNrm, roughness: 0.9, color: '#c9c4bb' }), 'fow') : null;
     this.crystalBatch = new Batch(scene, crystalCluster(3), this.mats.crystal, true, Math.max(16, world.resources.length));
     this.corpseBatches = {
       human: new Batch(scene, this.corpseGeo.human, this.mats.body, false, 32),
@@ -324,6 +405,8 @@ export class Renderer {
 
   dispose() {
     if (!this.scene) return;
+    this.actors?.clear();
+    this.dying = [];
     this.scene.traverse((o) => {
       if (o.geometry && !o.geometry.userData.shared) o.geometry.dispose?.();
     });
@@ -536,6 +619,7 @@ export class Renderer {
     const A = this.fxAdd, S = this.fxSmoke;
     switch (e.type) {
       case 'shot': {
+        if (e.id != null) this.lastShot.set(e.id, this.time);
         if (!this.vis(e.x, e.y) && !this.vis(e.tx, e.ty)) return;
         const wd = WEAPONS[e.w];
         const hgt = e.w === 'howitzer' ? 1.0 : e.w === 'bunker' ? 0.78 : e.w === 'cannon' ? 0.5 : wd.kind === 'glob' ? 0.55 : 0.36;
@@ -676,25 +760,51 @@ export class Renderer {
     const key = kind + '|' + colorIdx;
     let b = this.unitBatches.get(key);
     if (!b) {
-      const m = getModel(kind, colorIdx);
-      b = { m };
-      b.body = new Batch(this.scene, m.body, this.mats.body, true);
-      if (m.glow) b.glow = new Batch(this.scene, m.glow, this.mats.glow, false);
-      if (m.turret) b.turret = new Batch(this.scene, m.turret, this.mats.body, true);
-      if (m.turretGlow) b.turretGlow = new Batch(this.scene, m.turretGlow, this.mats.glow, false);
+      const vm = UNITS[kind].vehicle ? vehicleModel(kind) : null;
+      if (vm) {
+        // scanned vehicle: one instanced batch per material, the turret rotates on its own
+        const def = DEFS[kind];
+        const mk = (p) => new Batch(this.scene, p.geo, teamMaterial(p.mat, colorIdx, def), true);
+        b = { m: { height: vm.height, pivot: vm.pivot }, parts: vm.parts.map(mk), tparts: vm.turret ? vm.turret.map(mk) : [] };
+      } else {
+        const m = getModel(kind, colorIdx);
+        b = { m, parts: [], tparts: [] };
+        b.body = new Batch(this.scene, m.body, this.mats.body, true);
+        if (m.glow) b.glow = new Batch(this.scene, m.glow, this.mats.glow, false);
+        if (m.turret) b.turret = new Batch(this.scene, m.turret, this.mats.body, true);
+        if (m.turretGlow) b.turretGlow = new Batch(this.scene, m.turretGlow, this.mats.glow, false);
+      }
       this.unitBatches.set(key, b);
     }
     return b;
   }
 
+  unitHeight(kind) {
+    return actorHeight(kind) ?? vehicleModel(kind)?.height ?? getModel(kind, 0).height ?? 0.6;
+  }
+
+  // animated unit: pick the clip for what the unit is doing and cross-fade to it
+  actorState(a, st, speed = 1) {
+    if (!a.mixer) return;
+    const act = a.actions[st] || (st === 'work' ? a.actions.attack : null) || (st === 'attack' ? a.actions.idle : null) || a.actions.idle || a.actions.walk;
+    if (!act) return;
+    act.timeScale = st === 'walk' ? speed : 1;
+    if (a.cur === act) return;
+    act.reset();
+    if (!a.cur) act.time = Math.random() * act.getClip().duration;
+    act.fadeIn(a.cur ? 0.22 : 0).play();
+    if (a.cur) a.cur.fadeOut(0.22);
+    a.cur = act;
+  }
+
   syncUnits(dt) {
     const w = this.world, t = this.time;
-    for (const b of this.unitBatches.values()) { b.body.begin(); b.glow?.begin(); b.turret?.begin(); b.turretGlow?.begin(); }
+    const all = (fn) => { for (const b of this.unitBatches.values()) { if (b.body) { fn(b.body); if (b.glow) fn(b.glow); if (b.turret) fn(b.turret); if (b.turretGlow) fn(b.turretGlow); } for (const x of b.parts) fn(x); for (const x of b.tparts) fn(x); } };
+    all((x) => x.begin());
     const seen = new Set();
     for (const u of w.units) {
-      if (u.dead || !w.isVisible(u)) continue;
+      if (u.dead) continue;
       const p = w.players[u.owner];
-      const B = this.unitBatch(u.kind, p.colorIdx);
       const X = u.x / TILE, Z = u.y / TILE;
       let Y = this.terrain.heightAt(X, Z);
       const last = this.lastPos.get(u.id);
@@ -702,6 +812,38 @@ export class Renderer {
       this.lastPos.set(u.id, { x: u.x, y: u.y });
       seen.add(u.id);
       const def = u.def;
+      const visible = w.isVisible(u);
+      // animated models (infantry, creatures)
+      if (isAnimated(u.kind) && hasModel(u.kind)) {
+        let a = this.actors.get(u.id);
+        if (!a) {
+          a = makeActor(u.kind, p.colorIdx);
+          if (a) { this.scene.add(a.obj); this.actors.set(u.id, a); }
+        }
+        if (a) {
+          a.obj.visible = visible;
+          a.x = u.x; a.y = u.y; a.angle = u.angle;
+          if (!visible) continue;
+          if (u.leapT > 0) Y += Math.sin((u.leapT / 0.45) * Math.PI) * 0.45;
+          a.obj.position.set(X, Y, Z);
+          a.obj.rotation.set(0, -u.angle, 0);
+          const shot = this.lastShot.get(u.id);
+          const fighting = shot != null && t - shot < 1.1;
+          const st = u.working > 0 ? 'work' : moving ? 'walk' : fighting ? 'attack' : 'idle';
+          this.actorState(a, st, Math.min(1.6, Math.max(0.6, def.speed / 2.4)));
+          if (!a.mixer) {
+            // models without clips breathe and lean instead
+            const k = 1 + Math.sin(t * 3 + u.anim) * 0.03;
+            a.obj.scale.set(k, 2 - k, k);
+            if (moving) a.obj.position.y += Math.abs(Math.sin(t * 9 + u.anim)) * 0.04;
+          }
+          a.live = true;
+          if (u.carry > 0 && Math.random() < dt * 3) this.fxAdd.spawn(X, Y + 0.45, Z, 0, 0.3, 0, 0.5, 0.1, 0, 1.0, 0.5, 1.6, 1, 1, 0);
+          continue;
+        }
+      }
+      if (!visible) continue;
+      const B = this.unitBatch(u.kind, p.colorIdx);
       let lean = 0, scl = 1;
       if (!def.vehicle) {
         if (moving) { Y += Math.abs(Math.sin(t * 11 + u.anim)) * 0.035; lean = -0.12; }
@@ -712,20 +854,66 @@ export class Renderer {
       tmpE.set(0, -u.angle, lean, 'YXZ');
       tmpQ.setFromEuler(tmpE);
       tmpM.compose(tmpV.set(X, Y, Z), tmpQ, tmpS.set(scl, scl, scl));
-      B.body.push(tmpM);
-      B.glow?.push(tmpM);
-      if (B.turret) {
+      if (B.body) { B.body.push(tmpM); B.glow?.push(tmpM); }
+      for (const x of B.parts) x.push(tmpM);
+      if (B.turret || B.tparts.length) {
         const pv = B.m.pivot || [0, 0, 0];
-        tmpM2.makeRotationY(-(u.turret - u.angle));
+        tmpM2.makeRotationY(-((u.turret ?? u.angle) - u.angle));
         tmpM2.setPosition(pv[0], pv[1], pv[2]);
         tmpM2.premultiply(tmpM);
-        B.turret.push(tmpM2);
+        B.turret?.push(tmpM2);
         B.turretGlow?.push(tmpM2);
+        for (const x of B.tparts) x.push(tmpM2);
       }
       if (u.carry > 0 && Math.random() < dt * 3) this.fxAdd.spawn(X, Y + 0.45, Z, 0, 0.3, 0, 0.5, 0.1, 0, 1.0, 0.5, 1.6, 1, 1, 0);
     }
     for (const id of this.lastPos.keys()) if (!seen.has(id)) this.lastPos.delete(id);
-    for (const b of this.unitBatches.values()) { b.body.end(); b.glow?.end(); b.turret?.end(); b.turretGlow?.end(); }
+    all((x) => x.end());
+    // units that are gone: play the death, then lie as the corpse (see syncCorpses) or sink away
+    for (const [id, a] of this.actors) {
+      if (seen.has(id)) continue;
+      this.actors.delete(id);
+      if (!a.obj.visible) { this.scene.remove(a.obj); continue; }
+      a.deadT = 0;
+      if (a.actions.death) {
+        const d = a.actions.death;
+        d.reset().setLoop(THREE.LoopOnce, 1);
+        d.clampWhenFinished = true;
+        d.fadeIn(0.1).play();
+        if (a.cur && a.cur !== d) a.cur.fadeOut(0.1);
+        a.cur = d;
+        a.fall = 0;
+      } else {
+        a.fall = 1;
+        if (a.cur) a.cur.halt(0.4);
+      }
+      this.dying.push(a);
+    }
+    for (const a of this.dying) {
+      a.deadT += dt;
+      if (a.fall && a.deadT < 0.5) {
+        const k = Math.min(1, a.deadT / 0.45);
+        a.obj.rotation.set(0, -a.angle, -k * k * 1.45, 'YXZ');
+        a.obj.position.y = this.terrain.heightAt(a.x / TILE, a.y / TILE) + k * 0.06;
+      }
+      const lie = a.corpse && !a.corpse.dead ? Math.max(0, 4 - a.corpse.life) : (a.deadT > 4 ? a.deadT - 4 : 0);
+      if (lie > 0) a.obj.position.y = this.terrain.heightAt(a.x / TILE, a.y / TILE) - lie * 0.12;
+      if (a.corpse && a.corpse.dead) a.gone = true;
+      if (!a.corpse && a.deadT > 6) a.gone = true;
+      if (a.gone) this.scene.remove(a.obj);
+    }
+    this.dying = this.dying.filter((a) => !a.gone);
+    // animation: only what is on screen
+    const fr = this.frustum || (this.frustum = new THREE.Frustum());
+    fr.setFromProjectionMatrix(tmpM.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse));
+    const sphere = this.cullSphere || (this.cullSphere = new THREE.Sphere(new THREE.Vector3(), 1.2));
+    const tick = (a) => {
+      if (!a.mixer || !a.obj.visible) return;
+      sphere.center.copy(a.obj.position);
+      if (fr.intersectsSphere(sphere)) a.mixer.update(dt);
+    };
+    for (const a of this.actors.values()) tick(a);
+    for (const a of this.dying) tick(a);
   }
 
   syncBuildings(dt) {
@@ -746,6 +934,7 @@ export class Renderer {
         g.scale.set(1, b.built ? 1 : 0.12 + 0.88 * pr, 1);
       }
       if (o.scaffold) o.scaffold.visible = !b.built;
+      if (o.mixers && this.vis(b.x, b.y)) for (const m of o.mixers) m.update(dt);
       if (o.turret && b.weapon) o.turret.rotation.y = -b.turret;
       if (o.spin) o.spin.rotation.y += dt * (o.kind === 'purifier' ? 1.2 : 0.8);
       if (o.spinGlow) o.spinGlow.rotation.y = o.spin ? o.spin.rotation.y : o.spinGlow.rotation.y + dt;
@@ -777,10 +966,33 @@ export class Renderer {
     const y = Math.max(...[[-0.4, -0.4], [0.4, -0.4], [-0.4, 0.4], [0.4, 0.4], [0, 0]].map(([dx, dz]) => this.terrain.heightAt(X + dx * b.size, Z + dz * b.size)));
     g.position.set(X, y, Z);
     const mk = (geo, mat, shadow) => { const mesh = new THREE.Mesh(geo, mat); mesh.castShadow = shadow; mesh.receiveShadow = shadow; return mesh; };
-    g.add(mk(m.body, this.mats.body, true));
-    if (m.glow) g.add(mk(m.glow, this.mats.glow, false));
-    const o = { group: g, kind: b.kind, infected: b.def.faction === 'infected', y, h: m.height };
-    if (m.turret) {
+    const infected = b.def.faction === 'infected';
+    const real = hasModel(b.kind) ? makeBuilding(b.kind, p.colorIdx, b.size) : null;
+    const o = { group: g, kind: b.kind, infected, y, h: real ? real.height : m.height };
+    if (real) {
+      g.add(real.group);
+      o.turret = real.turret;
+      o.mixers = real.mixers;
+      if (infected) {
+        // living ground under organs (the old procedural base)
+        const base = getModel(b.kind, p.colorIdx);
+        if (base.body) { const pad = mk(base.body, this.mats.body, false); pad.scale.set(1, 0.18, 1); g.add(pad); }
+      } else if (this.padMat) {
+        // concrete foundation slab, sunk into uneven ground
+        const s = b.size * 0.98;
+        const pg = new THREE.BoxGeometry(s, 0.5, s);
+        const uv = pg.attributes.uv;
+        for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * s * 0.35, uv.getY(i) * s * 0.35);
+        const pad = mk(pg, this.padMat, false);
+        pad.receiveShadow = true;
+        pad.position.y = -0.2;
+        g.add(pad);
+      }
+    } else {
+      g.add(mk(m.body, this.mats.body, true));
+      if (m.glow) g.add(mk(m.glow, this.mats.glow, false));
+    }
+    if (!real && m.turret) {
       const tg = new THREE.Group();
       tg.position.set(...(m.pivot || [0, 0, 0]));
       tg.add(mk(m.turret, this.mats.body, true));
@@ -788,15 +1000,15 @@ export class Renderer {
       g.add(tg);
       o.turret = tg;
     }
-    if (m.spin || m.spinGlow) {
+    if (!real && (m.spin || m.spinGlow)) {
       const pv = m.spinPivot || [0, 1, 0];
       if (m.spin) { o.spin = mk(m.spin, this.mats.body, true); o.spin.position.set(...pv); g.add(o.spin); }
       if (m.spinGlow) { o.spinGlow = mk(m.spinGlow, this.mats.glow, false); o.spinGlow.position.set(...pv); o.spinBase = pv[1]; g.add(o.spinGlow); }
     }
     if (!o.infected) {
-      const s = b.size - 0.15;
-      const sc = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(s, m.height * 1.05, s, 2, 3, 2)), this.mats.scaffold);
-      sc.position.y = m.height * 0.52;
+      const s = b.size - 0.15, hh = o.h;
+      const sc = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(s, hh * 1.05, s, 2, 3, 2)), this.mats.scaffold);
+      sc.position.y = hh * 0.52;
       sc.scale.y = 1;
       o.scaffold = sc;
       // the scaffold stays full height while the building grows into it
@@ -831,7 +1043,20 @@ export class Renderer {
     const w = this.world, H = this.corpseBatches.human, I = this.corpseBatches.infected;
     H.begin(); I.begin();
     for (const c of w.corpses) {
-      if (c.dead || !w.isVisible(c)) continue;
+      if (c.dead) continue;
+      let ca = this.corpseActor.get(c);
+      if (ca === undefined) {
+        ca = this.dying.find((a) => !a.corpse && Math.abs(a.x - c.x) < 2 && Math.abs(a.y - c.y) < 2) || null;
+        if (ca) ca.corpse = c;
+        this.corpseActor.set(c, ca);
+      }
+      if (ca) {
+        ca.obj.visible = w.isVisible(c);
+        if (c.rise > 0 && ca.obj.visible) ca.obj.position.x = c.x / TILE + Math.sin(this.time * 30) * 0.02;
+        if (c.rise > 0 && ca.obj.visible && Math.random() < dt * 8) this.fxAdd.spawn(c.x / TILE, this.terrain.heightAt(c.x / TILE, c.y / TILE) + 0.1, c.y / TILE, 0, 0.6, 0, 0.8, 0.12, 0.1, 1.0, 0.4, 1.5, 1, 1, 0);
+        continue;
+      }
+      if (!w.isVisible(c)) continue;
       const X = c.x / TILE, Z = c.y / TILE;
       const fade = Math.min(1, c.life / 4);
       const shake = c.rise > 0 ? Math.sin(this.time * 30) * 0.03 : 0;
@@ -938,10 +1163,17 @@ export class Renderer {
       if (this.ghostObj) this.scene.remove(this.ghostObj);
       const m = getModel(gh.kind, p.colorIdx);
       const g = new THREE.Group();
-      g.add(new THREE.Mesh(m.body, this.mats.ghost));
-      if (m.glow) g.add(new THREE.Mesh(m.glow, this.mats.ghostGlow));
-      if (m.turret) { const t = new THREE.Mesh(m.turret, this.mats.ghost); t.position.set(...(m.pivot || [0, 0, 0])); g.add(t); }
       const size = BUILDINGS[gh.kind].size;
+      const real = hasModel(gh.kind) ? makeBuilding(gh.kind, p.colorIdx, size) : null;
+      if (real) {
+        if (!this.mats.ghostReal) this.mats.ghostReal = new THREE.MeshStandardMaterial({ color: '#bfe6ff', transparent: true, opacity: 0.5, roughness: 0.6, depthWrite: false });
+        real.group.traverse((o) => { if (o.isMesh) { o.material = this.mats.ghostReal; o.castShadow = false; } });
+        g.add(real.group);
+      } else {
+        g.add(new THREE.Mesh(m.body, this.mats.ghost));
+        if (m.glow) g.add(new THREE.Mesh(m.glow, this.mats.ghostGlow));
+        if (m.turret) { const t = new THREE.Mesh(m.turret, this.mats.ghost); t.position.set(...(m.pivot || [0, 0, 0])); g.add(t); }
+      }
       const foot = new THREE.Mesh(new THREE.PlaneGeometry(size, size, size, size).rotateX(-Math.PI / 2), this.mats.foot);
       foot.position.y = 0.06;
       foot.renderOrder = 9;
@@ -984,8 +1216,7 @@ export class Renderer {
       if (u.dead || !w.isVisible(u)) continue;
       const f = u.hp / u.maxHp;
       if (!sel.has(u) && (f >= 0.999 || !close)) continue;
-      const m = getModel(u.kind, 0);
-      const s = this.worldToScreen(u.x, u.y, (m.height || 0.6) + 0.18);
+      const s = this.worldToScreen(u.x, u.y, this.unitHeight(u.kind) + 0.18);
       if (s.z > 1) continue;
       const wd = Math.max(18, Math.min(44, this.radiusPx(u.x, u.y, u.radius / TILE) * 2.2));
       bar(s.x, s.y, wd, f, hpCol(f));
@@ -1166,15 +1397,37 @@ export class Renderer {
         glow: new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false, color: new THREE.Color(1.4, 1.4, 1.4) }),
       };
     }
-    const m = getModel(kind, colorIdx);
     const g = new THREE.Group();
-    g.add(new THREE.Mesh(m.body, this.iconMats.body));
-    if (m.glow) g.add(new THREE.Mesh(m.glow, this.iconMats.glow));
-    for (const part of ['turret', 'turretGlow']) if (m[part]) { const t = new THREE.Mesh(m[part], part === 'turret' ? this.iconMats.body : this.iconMats.glow); t.position.set(...(m.pivot || [0, 0, 0])); g.add(t); }
-    for (const part of ['spin', 'spinGlow']) if (m[part]) { const t = new THREE.Mesh(m[part], part === 'spin' ? this.iconMats.body : this.iconMats.glow); t.position.set(...(m.spinPivot || [0, 1, 0])); g.add(t); }
+    let real = null;
+    if (hasModel(kind)) {
+      if (UNITS[kind] && isAnimated(kind)) {
+        const a = makeActor(kind, colorIdx);
+        if (a) { if (a.mixer) { this.actorState(a, 'idle'); a.cur?.reset(); a.mixer.update(0.01); } real = a.obj; }
+      } else if (UNITS[kind]) {
+        const vm = vehicleModel(kind);
+        if (vm) {
+          real = new THREE.Group();
+          for (const p of vm.parts) real.add(new THREE.Mesh(p.geo, teamMaterial(p.mat, colorIdx, DEFS[kind])));
+          if (vm.turret) { const tg = new THREE.Group(); tg.position.set(...vm.pivot); for (const p of vm.turret) tg.add(new THREE.Mesh(p.geo, teamMaterial(p.mat, colorIdx, DEFS[kind]))); real.add(tg); }
+        }
+      } else real = makeBuilding(kind, colorIdx, BUILDINGS[kind].size)?.group || null;
+    }
+    if (real) g.add(real);
+    else {
+      const m = getModel(kind, colorIdx);
+      g.add(new THREE.Mesh(m.body, this.iconMats.body));
+      if (m.glow) g.add(new THREE.Mesh(m.glow, this.iconMats.glow));
+      for (const part of ['turret', 'turretGlow']) if (m[part]) { const t = new THREE.Mesh(m[part], part === 'turret' ? this.iconMats.body : this.iconMats.glow); t.position.set(...(m.pivot || [0, 0, 0])); g.add(t); }
+      for (const part of ['spin', 'spinGlow']) if (m[part]) { const t = new THREE.Mesh(m[part], part === 'spin' ? this.iconMats.body : this.iconMats.glow); t.position.set(...(m.spinPivot || [0, 1, 0])); g.add(t); }
+    }
     g.rotation.y = UNITS[kind] ? -0.6 : 0.5;
     this.iconScene.add(g);
-    const box = new THREE.Box3().setFromObject(g);
+    this.iconScene.environment = this.envTex || null;
+    // icons are drawn without fog of war
+    if (!this.whiteTex) { this.whiteTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); this.whiteTex.needsUpdate = true; }
+    const keepFow = U.uFow.value, keepSize = U.uMapSize.value.clone();
+    U.uFow.value = this.whiteTex; U.uMapSize.value.set(1e5, 1e5);
+    const box = real ? measure(g) : new THREE.Box3().setFromObject(g);
     const ctr = box.getCenter(new THREE.Vector3());
     const rad = box.getSize(new THREE.Vector3()).length() * 0.5;
     const cam = this.iconCam;
@@ -1196,6 +1449,7 @@ export class Renderer {
     gl.setClearColor(0x0d0c11, prevClear);
     rt.dispose();
     this.iconScene.remove(g);
+    U.uFow.value = keepFow; U.uMapSize.value.copy(keepSize);
     const img = ctx.createImageData(size, size);
     for (let y = 0; y < size; y++) img.data.set(px.subarray((size - 1 - y) * size * 4, (size - y) * size * 4), y * size * 4);
     const tmp = document.createElement('canvas');

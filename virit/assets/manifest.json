@@ -1,0 +1,55 @@
+{
+  "_comment": "Third-party assets. Sketchfab entries must be CC BY or CC0 (checked by scripts/fetch-assets.mjs). Poly Haven assets are CC0. Run: node scripts/fetch-assets.mjs [--only key,key] [--force]",
+  "sketchfab": [
+    { "key": "infantry", "uid": "5ebade1ccbff4adb91ddd3a4d1fcd541", "tex": 512 },
+
+    { "key": "apc", "uid": "779d15dada5e4b0eb174a98b2ca03fd4", "tex": 1024, "keepNodes": true },
+    { "key": "tank", "uid": "4c600ca470ef47cca99f504263f99c09", "tex": 1024, "keepNodes": true },
+    { "key": "artillery", "uid": "57477e790a354b07bbb319588992f06d", "tex": 1024, "keepNodes": true },
+
+    { "key": "hq", "uid": "e125a388de104837b77bb9a0478e6497", "tex": 1024 },
+    { "key": "generator", "uid": "99c36d2a66694c1592bfbee16a1eebfb", "tex": 1024 },
+    { "key": "barracks", "uid": "1671685e1dd94b6e9216ead632f08f6e", "tex": 1024 },
+    { "key": "factory", "uid": "33955ebb463e4efc975b121338d36e56", "tex": 1024 },
+    { "key": "purifier", "uid": "41fc8f48094f4e74ae5cf9c1e915dead", "tex": 1024 },
+    { "key": "bunker", "uid": "17ddd845c3c548cfa706a65cda533284", "tex": 1024, "keepNodes": true },
+
+    { "key": "scavenger", "uid": "e63d251e6b154d95b415589e67673d3d", "tex": 512 },
+    { "key": "walker", "uid": "73ef58af341e46afba1da53366ed79cf", "tex": 512 },
+    { "key": "leaper", "uid": "a87532a3e89947159cc1303008c06eaf", "tex": 512 },
+    { "key": "spitter", "uid": "49b3b4307f6a4d2386fdb02354158d04", "tex": 512 },
+    { "key": "bloater", "uid": "b469c9fe16f84845941bffaae9a06b00", "tex": 512 },
+    { "key": "brute", "uid": "a769a92a263d47488b8fb2136c2759fb", "tex": 1024 },
+    { "key": "queen", "uid": "61cf19ab28224a199ded284a98f09ce0", "tex": 1024 },
+
+    { "key": "flesh_blob", "uid": "6357bbc094d54cf5ba150ef2951b3750", "tex": 1024 },
+    { "key": "egg_cluster", "uid": "a630aa96daf840fcb852283ebcecb0e7", "tex": 512 },
+    { "key": "egg_sack", "uid": "8383c98eff7141ee925291d9dfb8ebaa", "tex": 1024, "simplify": 0.25 },
+    { "key": "pod", "uid": "cf0078ced21e419f972eacec41a9c5c5", "tex": 1024 }
+  ],
+  "polyhaven": {
+    "textures": [
+      { "key": "grass", "id": "aerial_grass_rock" },
+      { "key": "dirt", "id": "dirt_aerial_02" },
+      { "key": "rock", "id": "aerial_rocks_02" },
+      { "key": "concrete", "id": "concrete_floor_worn_001" },
+      { "key": "burnt", "id": "burned_ground_01" },
+      { "key": "mud", "id": "brown_mud_leaves_01" }
+    ],
+    "hdri": { "key": "sky", "id": "kloofendal_48d_partly_cloudy_puresky" },
+    "models": [
+      { "key": "boulder_a", "id": "namaqualand_boulder_02", "simplify": 0.03 },
+      { "key": "boulder_b", "id": "namaqualand_boulder_04", "simplify": 0.05 },
+      { "key": "boulder_c", "id": "namaqualand_boulder_05", "simplify": 0.03 },
+      { "key": "dead_tree_a", "id": "dead_tree_trunk", "simplify": 0.06 },
+      { "key": "dead_tree_b", "id": "dead_tree_trunk_02", "simplify": 0.05 },
+      { "key": "stump", "id": "tree_stump_01", "simplify": 0.06 },
+      { "key": "shrub", "id": "shrub_02", "simplify": 0.3 },
+      { "key": "barrier", "id": "concrete_road_barrier", "simplify": 0.04 },
+      { "key": "barrel", "id": "Barrel_01" },
+      { "key": "tyre", "id": "old_tyre" },
+      { "key": "car", "id": "covered_car", "simplify": 0.3 },
+      { "key": "crate", "id": "old_military_crate", "simplify": 0.1 }
+    ]
+  }
+}
