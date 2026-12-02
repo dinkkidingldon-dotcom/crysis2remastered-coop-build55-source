@@ -915,7 +915,8 @@ export class Renderer {
       const X = u.x / TILE, Z = u.y / TILE;
       let Y = this.terrain.heightAt(X, Z);
       const last = this.lastPos.get(u.id);
-      const moving = last ? Math.hypot(u.x - last.x, u.y - last.y) > 0.05 : false;
+      // speed, not any shift: separation nudges must not switch soldiers into the walk cycle
+      const moving = last && dt > 0 ? Math.hypot(u.x - last.x, u.y - last.y) / dt > TILE * 0.35 : false;
       this.lastPos.set(u.id, { x: u.x, y: u.y });
       seen.add(u.id);
       const def = u.def;
@@ -935,7 +936,8 @@ export class Renderer {
           a.obj.position.set(X, Y, Z);
           a.obj.rotation.set(0, -u.angle, 0);
           const shot = this.lastShot.get(u.id);
-          const fighting = shot != null && t - shot < 1.1;
+          // keep the weapon up between shots while the unit still has someone to shoot at
+          const fighting = (shot != null && t - shot < 1.1) || (u.target && !u.target.dead && shot != null && t - shot < 6);
           const st = u.working > 0 ? 'work' : moving ? 'walk' : fighting ? 'attack' : 'idle';
           this.actorState(a, st, Math.min(1.6, Math.max(0.6, def.speed / 2.4)));
           if (!a.mixer) {

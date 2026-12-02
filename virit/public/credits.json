@@ -331,20 +331,47 @@
   "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
   "source": "Poly Haven"
  },
- "infantry": {
-  "title": "Futuristic soldier (lowpoly)",
-  "author": "SlagPerch 3D",
-  "authorUrl": "https://sketchfab.com/slagperch3d",
-  "url": "https://sketchfab.com/3d-models/futuristic-soldier-lowpoly-5ebade1ccbff4adb91ddd3a4d1fcd541",
-  "license": "CC BY 4.0",
-  "licenseUrl": "http://creativecommons.org/licenses/by/4.0/",
-  "source": "Sketchfab"
- },
  "crystal": {
   "title": "Ice Cluster2 (free)",
   "author": "chrismartin1337",
   "authorUrl": "https://sketchfab.com/chrismartin1337",
   "url": "https://sketchfab.com/3d-models/ice-cluster2-free-eb83bbed188e47bf9910b08e41e2956b",
+  "license": "CC BY 4.0",
+  "licenseUrl": "http://creativecommons.org/licenses/by/4.0/",
+  "source": "Sketchfab"
+ },
+ "soldier": {
+  "title": "Modern Army Soldier with +24 pro Animations",
+  "author": "abdlilah ben",
+  "authorUrl": "https://sketchfab.com/m152027350",
+  "url": "https://sketchfab.com/3d-models/modern-army-soldier-with-24-pro-animations-37566d930fa7404f87847b7fca8dca97",
+  "license": "CC BY 4.0",
+  "licenseUrl": "http://creativecommons.org/licenses/by/4.0/",
+  "source": "Sketchfab"
+ },
+ "wpn_rifle": {
+  "title": "M-16 Rifle",
+  "author": "iedalton",
+  "authorUrl": "https://sketchfab.com/iedalton",
+  "url": "https://sketchfab.com/3d-models/m-16-rifle-3ba5491cc8cd4722b663fa594faae608",
+  "license": "CC BY 4.0",
+  "licenseUrl": "http://creativecommons.org/licenses/by/4.0/",
+  "source": "Sketchfab"
+ },
+ "wpn_rocket": {
+  "title": "M72 Law Rocket Launcher",
+  "author": "iedalton",
+  "authorUrl": "https://sketchfab.com/iedalton",
+  "url": "https://sketchfab.com/3d-models/m72-law-rocket-launcher-e8f4879419c746ec8bb8e17c2be4e37a",
+  "license": "CC BY 4.0",
+  "licenseUrl": "http://creativecommons.org/licenses/by/4.0/",
+  "source": "Sketchfab"
+ },
+ "wpn_flamer": {
+  "title": "Flamethrower",
+  "author": "Willy Decarpentrie",
+  "authorUrl": "https://sketchfab.com/skudgee",
+  "url": "https://sketchfab.com/3d-models/flamethrower-5054829f46a14bf28f70f27424327c71",
   "license": "CC BY 4.0",
   "licenseUrl": "http://creativecommons.org/licenses/by/4.0/",
   "source": "Sketchfab"

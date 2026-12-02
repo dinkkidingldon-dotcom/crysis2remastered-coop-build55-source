@@ -20,12 +20,12 @@ const HALF_PI = Math.PI / 2;
 // yaw turns the model so that it faces +X. clips name the animations used for each unit state.
 export const DEFS = {
   // humans
-  engineer: { file: 'infantry', h: 0.66, yaw: HALF_PI, tint: '#d9a441', tintAmt: 0.45, clips: { idle: 'Idle', walk: 'Walk', attack: 'Rifle_stand', work: 'Crouch' } },
-  rifleman: { file: 'infantry', h: 0.7, yaw: HALF_PI, tint: 'team', tintAmt: 0.3, clips: { idle: 'Rifle_stand', walk: 'Walk', attack: 'Rifle_stand' } },
-  flamer: { file: 'infantry', h: 0.72, yaw: HALF_PI, tint: '#4a4a44', tintAmt: 0.55, clips: { idle: 'Idle', walk: 'Walk', attack: 'Rifle_stand' } },
-  rocketeer: { file: 'infantry', h: 0.7, yaw: HALF_PI, tint: '#6d7a52', tintAmt: 0.5, clips: { idle: 'Rifle_crouch', walk: 'Walk', attack: 'Rifle_crouch' } },
-  apc: { file: 'apc', len: 1.15, yaw: -HALF_PI, turretY: 0.7, tint: 'team', tintAmt: 0.22 },
-  tank: { file: 'tank', len: 1.35, yaw: Math.PI, turretY: 0.62, tint: 'team', tintAmt: 0.2 },
+  engineer: { file: 'soldier', weapon: { file: 'wpn_rifle', len: 0.27 }, h: 0.64, yaw: HALF_PI, tint: '#d9a441', tintAmt: 0.4, clips: { idle: 'idle simple', walk: 'simple walk', attack: 'simple shoot', work: 'reload crouch', death: 'simple death' } },
+  rifleman: { file: 'soldier', weapon: { file: 'wpn_rifle', len: 0.32 }, h: 0.68, yaw: HALF_PI, tint: 'team', tintAmt: 0.22, clips: { idle: 'idle simple', walk: 'simple walk', attack: 'simple shoot', death: 'simple death' } },
+  flamer: { file: 'soldier', weapon: { file: 'wpn_flamer', len: 0.36 }, h: 0.7, yaw: HALF_PI, tint: '#55524a', tintAmt: 0.5, clips: { idle: 'idle simple', walk: 'simple walk', attack: 'simple shoot', death: 'simple death' } },
+  rocketeer: { file: 'soldier', weapon: { file: 'wpn_rocket', len: 0.36, grip: 0.45, lift: 0.03, keep: /GreenMetal|RedMetal/ }, h: 0.68, yaw: HALF_PI, tint: '#6d7a52', tintAmt: 0.45, clips: { idle: 'crouch idle', walk: 'simple walk', attack: 'crouch shoot', death: 'crouch death' } },
+  apc: { file: 'apc', len: 1.15, yaw: HALF_PI, turretY: 0.7, tint: 'team', tintAmt: 0.22 },
+  tank: { file: 'tank', len: 1.35, yaw: 0, turretY: 0.62, tint: 'team', tintAmt: 0.2 },
   artillery: { file: 'artillery', len: 1.45, yaw: -HALF_PI, tint: 'team', tintAmt: 0.2 },
   // human buildings (footprint in tiles comes from BUILDINGS[kind].size)
   hq: { file: 'hq', fit: 0.96, yaw: 0, tint: 'team', tintAmt: 0.12 },
@@ -33,7 +33,7 @@ export const DEFS = {
   barracks: { file: 'barracks', fit: 0.95, yaw: HALF_PI, tint: 'team', tintAmt: 0.1, skipMat: /Window_Glass|Inside|Ceiling|Camera/i },
   factory: { file: 'factory', fit: 0.98, yaw: 0, tint: 'team', tintAmt: 0.1 },
   purifier: { file: 'purifier', fit: 1.0, yaw: 0, tint: 'team', tintAmt: 0.08, skipMat: /Grass/i },
-  bunker: { file: 'bunker', fit: 0.8, yaw: 0, turretY: 0.6, tint: 'team', tintAmt: 0.15 },
+  bunker: { file: 'bunker', fit: 0.8, yaw: HALF_PI, turretY: 0.6, tint: 'team', tintAmt: 0.15 },
   // infected
   scavenger: { file: 'scavenger', len: 0.75, yaw: HALF_PI, tint: 'team', tintAmt: 0.12, clips: { idle: 'Idle', walk: 'Walk', attack: 'Attack(1)', work: 'Attack(2)', death: 'Death' } },
   walker: { file: 'walker', h: 0.7, yaw: HALF_PI, tint: 'team', tintAmt: 0.1, clips: { idle: 'Idle', walk: 'Walk_InPlace', attack: 'Attack', death: 'FallingBack' } },
@@ -74,6 +74,7 @@ function allFiles() {
   const s = new Set();
   for (const d of Object.values(DEFS)) {
     if (d.file) s.add(d.file);
+    if (d.weapon) s.add(d.weapon.file);
     if (d.parts) for (const p of d.parts) s.add(p[0]);
   }
   for (const list of Object.values(PROPS)) for (const f of list) s.add(f);
@@ -126,7 +127,11 @@ export async function loadAssets(onProgress, quality = 'high') {
   let n = 0;
   const tick = () => onProgress?.(++n / total);
   const jobs = files.map(async (f) => {
-    try { gltfs.set(f, await loader.loadAsync(`${ASSET_ROOT}models/${f}.glb`)); } catch (err) { console.warn('model', f, err); }
+    try {
+      const g = await loader.loadAsync(`${ASSET_ROOT}models/${f}.glb`);
+      if (g.animations.length) mergeSkinned(g.scene);
+      gltfs.set(f, g);
+    } catch (err) { console.warn('model', f, err); }
     tick();
   });
   jobs.push((async () => {
@@ -145,6 +150,103 @@ export const hasModel = (kind) => {
   const d = DEFS[kind];
   return !!d && (d.parts ? d.parts.every((p) => gltfs.has(p[0])) : gltfs.has(d.file));
 };
+
+// ---------------- one draw call per character ----------------
+// Many rigged models arrive split into dozens of skinned parts with their own small textures.
+// Parts that share bones are merged into a single SkinnedMesh; their textures go into one atlas.
+const _m4 = new THREE.Matrix4(), _n3 = new THREE.Matrix3();
+function mergeSkinned(root) {
+  root.updateMatrixWorld(true);
+  const parts = [];
+  root.traverse((o) => { if (o.isSkinnedMesh && o.visible && !Array.isArray(o.material)) parts.push(o); });
+  if (parts.length < 2) return;
+  // one bone list for all parts, with a consistent inverse bind matrix per bone
+  const bones = [], inv = [];
+  const remap = parts.map((m) => m.skeleton.bones.map((b, i) => {
+    let k = bones.indexOf(b);
+    if (k < 0) { k = bones.length; bones.push(b); inv.push(m.skeleton.boneInverses[i].clone()); }
+    else if (!inv[k].equals(m.skeleton.boneInverses[i])) {
+      const a = inv[k].elements, c = m.skeleton.boneInverses[i].elements;
+      if (a.some((v, j) => Math.abs(v - c[j]) > 1e-3 * (1 + Math.abs(v)))) return -1;
+    }
+    return k;
+  }));
+  if (remap.some((r) => r.includes(-1))) return;
+  // texture atlas, one cell per distinct material
+  const mats = [...new Set(parts.map((m) => m.material))];
+  let atlas = null, cells = new Map();
+  if (mats.length > 1) {
+    const cs = Math.min(1024, Math.max(64, ...mats.map((m) => (m.map && m.map.image ? Math.max(m.map.image.width, m.map.image.height) : 64))));
+    const n = Math.ceil(Math.sqrt(mats.length));
+    const W = n * cs;
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = W;
+    const cx = cv.getContext('2d');
+    mats.forEach((m, i) => {
+      const x = (i % n) * cs, y = Math.floor(i / n) * cs;
+      if (m.map && m.map.image) cx.drawImage(m.map.image, x, y, cs, cs);
+      else { cx.fillStyle = '#ffffff'; cx.fillRect(x, y, cs, cs); }
+      if (m.color && m.color.getHex() !== 0xffffff) {
+        cx.globalCompositeOperation = 'multiply';
+        cx.fillStyle = '#' + m.color.clone().convertLinearToSRGB().getHexString();
+        cx.fillRect(x, y, cs, cs);
+        cx.globalCompositeOperation = 'source-over';
+      }
+      cells.set(m, { x: (x + 0.5) / W, y: (y + 0.5) / W, s: (cs - 1) / W });
+    });
+    atlas = new THREE.CanvasTexture(cv);
+    atlas.flipY = false;
+    atlas.colorSpace = THREE.SRGBColorSpace;
+    atlas.anisotropy = 4;
+  }
+  const geos = parts.map((m, pi) => {
+    const src = m.geometry;
+    const g = new THREE.BufferGeometry();
+    const pos = src.attributes.position, nrm = src.attributes.normal, uv = src.attributes.uv;
+    const si = src.attributes.skinIndex, sw = src.attributes.skinWeight;
+    const n = pos.count;
+    const P = new Float32Array(n * 3), N = new Float32Array(n * 3), T = new Float32Array(n * 2), I = new Uint16Array(n * 4), Wt = new Float32Array(n * 4);
+    _m4.copy(m.bindMatrix);
+    _n3.getNormalMatrix(_m4);
+    const v = new THREE.Vector3(), cell = cells.get(m.material);
+    for (let i = 0; i < n; i++) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(_m4);
+      P[i * 3] = v.x; P[i * 3 + 1] = v.y; P[i * 3 + 2] = v.z;
+      if (nrm) { v.fromBufferAttribute(nrm, i).applyMatrix3(_n3).normalize(); N[i * 3] = v.x; N[i * 3 + 1] = v.y; N[i * 3 + 2] = v.z; }
+      let u = uv ? uv.getX(i) : 0.5, w = uv ? uv.getY(i) : 0.5;
+      if (cell) {
+        if (u < 0 || u > 1) u -= Math.floor(u);
+        if (w < 0 || w > 1) w -= Math.floor(w);
+        u = cell.x + u * cell.s; w = cell.y + w * cell.s;
+      }
+      T[i * 2] = u; T[i * 2 + 1] = w;
+      for (let k = 0; k < 4; k++) {
+        I[i * 4 + k] = remap[pi][si.getComponent(i, k)] ?? 0;
+        Wt[i * 4 + k] = sw.getComponent(i, k);
+      }
+    }
+    g.setAttribute('position', new THREE.BufferAttribute(P, 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(N, 3));
+    g.setAttribute('uv', new THREE.BufferAttribute(T, 2));
+    g.setAttribute('skinIndex', new THREE.BufferAttribute(I, 4));
+    g.setAttribute('skinWeight', new THREE.BufferAttribute(Wt, 4));
+    if (src.index) g.setIndex(Array.from(src.index.array));
+    if (!nrm) g.computeVertexNormals();
+    return g;
+  });
+  const geo = mergeGeometries(geos, false);
+  if (!geo) return;
+  const base = mats[0];
+  const mat = atlas
+    ? new THREE.MeshStandardMaterial({ map: atlas, roughness: 0.75, metalness: 0.05, name: base.name })
+    : base;
+  const mesh = new THREE.SkinnedMesh(geo, mat);
+  mesh.name = 'merged';
+  parts[0].parent.add(mesh);
+  mesh.updateMatrixWorld(true);
+  mesh.bind(new THREE.Skeleton(bones, inv), new THREE.Matrix4());
+  for (const m of parts) m.parent.remove(m);
+}
 
 // ---------------- materials ----------------
 function prepMaterial(m) {
@@ -351,6 +453,125 @@ function fitActor(inner, src, clip, want) {
   return { size: box.getSize(new THREE.Vector3()), p };
 }
 
+// ---------------- hand-held weapons ----------------
+// Weapon models are oriented automatically: longest side forward, thin (muzzle) end at +X,
+// magazine and grip down. The result is skinned rigidly to the right hand of the soldier.
+const weaponGeos = new Map();
+function avgColor(tex) {
+  try {
+    const c = document.createElement('canvas');
+    c.width = c.height = 4;
+    const x = c.getContext('2d');
+    x.drawImage(tex.image, 0, 0, 4, 4);
+    const d = x.getImageData(0, 0, 4, 4).data;
+    let r = 0, g = 0, b = 0;
+    for (let i = 0; i < 64; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; }
+    return new THREE.Color().setRGB(r / 4080, g / 4080, b / 4080, THREE.SRGBColorSpace);
+  } catch { return new THREE.Color(0.5, 0.5, 0.5); }
+}
+function weaponGeometry(w) {
+  const key = w.file + '|' + w.len + '|' + (w.grip ?? '') + '|' + (w.keep || '');
+  if (weaponGeos.has(key)) return weaponGeos.get(key);
+  const gl = gltfs.get(w.file);
+  if (!gl) return null;
+  gl.scene.updateMatrixWorld(true);
+  const geos = [];
+  gl.scene.traverse((o) => {
+    if (!o.isMesh || !o.visible) return;
+    if (w.keep && !w.keep.test(o.name)) return;
+    let g = floatGeometry(o);
+    g = g.index ? g.toNonIndexed() : g;
+    const m = Array.isArray(o.material) ? o.material[0] : o.material;
+    const c = (m.color ? m.color.clone() : new THREE.Color(1, 1, 1));
+    if (m.map && m.map.image) c.multiply(avgColor(m.map));
+    const n = g.attributes.position.count, col = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) { col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b; }
+    const out = new THREE.BufferGeometry();
+    out.setAttribute('position', g.attributes.position);
+    out.setAttribute('normal', g.attributes.normal);
+    out.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    geos.push(out);
+  });
+  let geo = geos.length ? mergeGeometries(geos, false) : null;
+  if (!geo) return null;
+  const P = geo.attributes.position;
+  const box = () => { geo.computeBoundingBox(); return geo.boundingBox; };
+  // longest side to X, the taller of the other two to Y
+  let b = box(), sz = b.getSize(new THREE.Vector3());
+  const axes = [0, 1, 2].sort((i, j) => sz.getComponent(j) - sz.getComponent(i));
+  const basis = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)];
+  const R = new THREE.Matrix4().makeBasis(basis[axes[0]], basis[axes[1]], basis[axes[0]].clone().cross(basis[axes[1]])).transpose();
+  geo.applyMatrix4(R);
+  b = box(); sz = b.getSize(new THREE.Vector3());
+  const ends = (front) => {
+    let lo = Infinity, hi = -Infinity, ys = [];
+    for (let i = 0; i < P.count; i++) {
+      const x = P.getX(i);
+      if (front ? x > b.max.x - sz.x * 0.12 : x < b.min.x + sz.x * 0.12) { const y = P.getY(i); lo = Math.min(lo, y); hi = Math.max(hi, y); ys.push(y); }
+    }
+    ys.sort((a, c) => a - c);
+    return { h: hi - lo, mid: ys.length ? ys[ys.length >> 1] : 0 };
+  };
+  // the muzzle is the thinner end
+  if (ends(true).h > ends(false).h) geo.applyMatrix4(new THREE.Matrix4().makeRotationY(Math.PI));
+  b = box();
+  // more of the weapon hangs below the barrel line (magazine, grip, fuel tank)
+  const line = ends(true).mid;
+  if (b.max.y - line > line - b.min.y) geo.applyMatrix4(new THREE.Matrix4().makeRotationX(Math.PI));
+  if (w.flip) geo.applyMatrix4(new THREE.Matrix4().makeRotationY(Math.PI));
+  b = box(); sz = b.getSize(new THREE.Vector3());
+  const k = w.len / sz.x;
+  const grip = w.grip ?? 0.36;
+  geo.applyMatrix4(new THREE.Matrix4().makeScale(k, k, k).multiply(new THREE.Matrix4().makeTranslation(
+    -(b.min.x + sz.x * grip), -(b.min.y + sz.y * 0.42), -(b.min.z + sz.z / 2))));
+  geo.computeVertexNormals();
+  weaponGeos.set(key, geo);
+  return geo;
+}
+
+const _wq = new THREE.Quaternion(), _wm = new THREE.Matrix4();
+function attachWeapon(src, def, clip) {
+  const w = def.weapon;
+  let body = null;
+  src.traverse((o) => { if (o.isSkinnedMesh && !body) body = o; });
+  const wg = body && weaponGeometry(w);
+  if (!wg) return;
+  const bones = body.skeleton.bones;
+  const iR = bones.findIndex((b) => /RightHand(_\d+)?$/.test(b.name));
+  const iL = bones.findIndex((b) => /LeftHand(_\d+)?$/.test(b.name));
+  if (iR < 0) return;
+  // pose: the firing clip, where both hands hold the weapon
+  let mixer = null;
+  if (clip) { mixer = new THREE.AnimationMixer(src); mixer.clipAction(clip).play(); mixer.update(Math.min(0.05, clip.duration / 3)); }
+  let top = src;
+  while (top.parent) top = top.parent;
+  top.updateMatrixWorld(true);
+  const H = bones[iR].matrixWorld.clone();
+  const pR = new THREE.Vector3().setFromMatrixPosition(H);
+  const d = iL >= 0 ? new THREE.Vector3().setFromMatrixPosition(bones[iL].matrixWorld).sub(pR) : new THREE.Vector3(1, 0, 0);
+  if (d.lengthSq() < 1e-8) d.set(1, 0, 0);
+  d.normalize();
+  const up = new THREE.Vector3(0, 1, 0).addScaledVector(d, -d.y).normalize();
+  const D = new THREE.Matrix4().makeBasis(d, up, d.clone().cross(up));
+  D.setPosition(pR.x, pR.y + (w.lift || 0), pR.z);
+  // vertices in the bind space of the hand bone: bone.matrixWorld * boneInverse * v = D * v
+  const M = new THREE.Matrix4().copy(body.skeleton.boneInverses[iR]).invert().multiply(H.clone().invert()).multiply(D);
+  const geo = wg.clone().applyMatrix4(M);
+  const n = geo.attributes.position.count;
+  const si = new Uint16Array(n * 4), sw = new Float32Array(n * 4);
+  for (let i = 0; i < n; i++) { si[i * 4] = iR; sw[i * 4] = 1; }
+  geo.setAttribute('skinIndex', new THREE.BufferAttribute(si, 4));
+  geo.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4));
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.45, name: 'weapon' });
+  const mesh = new THREE.SkinnedMesh(geo, mat);
+  mesh.name = 'weapon';
+  mesh.userData.weapon = true;
+  body.parent.add(mesh);
+  mesh.bind(body.skeleton, new THREE.Matrix4());
+  if (mixer) { mixer.stopAllAction(); mixer.uncacheRoot(src); }
+  void _wq; void _wm;
+}
+
 function actorProto(kind) {
   if (actors.has(kind)) return actors.get(kind);
   const def = DEFS[kind];
@@ -366,6 +587,7 @@ function actorProto(kind) {
   const byName = (nm) => (typeof nm === 'number' ? gltf.animations[nm] : gltf.animations.find((a) => a.name === nm));
   const fit = fitActor(inner, src, byName(def.clips?.idle ?? def.clips?.walk), def.h ? { h: def.h } : { len: def.len || 0.8 });
   const size = fit.size;
+  if (def.weapon) attachWeapon(src, def, byName(def.clips?.attack ?? def.clips?.idle));
   src.traverse((o) => {
     if (o.isMesh) { o.castShadow = true; o.receiveShadow = false; o.frustumCulled = false; }
   });
@@ -385,7 +607,9 @@ export function makeActor(kind, colorIdx) {
   if (!proto) return null;
   const obj = cloneSkinned(proto.holder);
   obj.traverse((o) => {
-    if (o.isMesh) o.material = Array.isArray(o.material) ? o.material.map((m) => teamMaterial(m, colorIdx, proto.def)) : teamMaterial(o.material, colorIdx, proto.def);
+    if (!o.isMesh) return;
+    if (o.userData.weapon) { o.material = teamMaterial(o.material, 0, { tint: '#ffffff', tintAmt: 0 }); return; }
+    o.material = Array.isArray(o.material) ? o.material.map((m) => teamMaterial(m, colorIdx, proto.def)) : teamMaterial(o.material, colorIdx, proto.def);
   });
   const mixer = Object.keys(proto.clips).length ? new THREE.AnimationMixer(obj) : null;
   const actions = {};

@@ -1,7 +1,10 @@
 {
   "_comment": "Third-party assets. Sketchfab entries must be CC BY or CC0 (checked by scripts/fetch-assets.mjs). Poly Haven assets are CC0. Run: node scripts/fetch-assets.mjs [--only key,key] [--force]",
   "sketchfab": [
-    { "key": "infantry", "uid": "5ebade1ccbff4adb91ddd3a4d1fcd541", "tex": 512 },
+    { "key": "soldier", "uid": "37566d930fa7404f87847b7fca8dca97", "tex": 512 },
+    { "key": "wpn_rifle", "uid": "3ba5491cc8cd4722b663fa594faae608", "tex": 256, "simplify": 0.2, "simplifyError": 0.02 },
+    { "key": "wpn_rocket", "uid": "e8f4879419c746ec8bb8e17c2be4e37a", "tex": 256, "simplify": 0.3, "simplifyError": 0.01 },
+    { "key": "wpn_flamer", "uid": "5054829f46a14bf28f70f27424327c71", "tex": 256, "simplify": 0.4, "simplifyError": 0.01 },
 
     { "key": "apc", "uid": "779d15dada5e4b0eb174a98b2ca03fd4", "tex": 1024, "keepNodes": true },
     { "key": "tank", "uid": "4c600ca470ef47cca99f504263f99c09", "tex": 1024, "keepNodes": true },
