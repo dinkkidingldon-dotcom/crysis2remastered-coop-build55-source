@@ -65,7 +65,7 @@ void main() {
   if (MODE == 2) t = mix(t, texture2D(uMap, vUv1), vBlend);
   if (MODE == 1) {
     // smoke: the atlas holds the light on the puff, the particle colour tints it
-    gl_FragColor = vec4(vColor.rgb * (0.35 + t.r * 1.25), vColor.a * t.a);
+    gl_FragColor = vec4(vColor.rgb * (0.3 + t.r * 0.95), vColor.a * t.a);
   } else {
     // fire and flashes: heat becomes colour; the tint turns it into acid or spore fire
     gl_FragColor = vec4(heatRamp(t.r) * vColor.rgb, vColor.a * t.a);
