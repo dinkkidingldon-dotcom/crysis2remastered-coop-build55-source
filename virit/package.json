@@ -1,7 +1,7 @@
 {
-  "name": "dustfront",
+  "name": "virit",
   "version": "1.0.0",
-  "description": "Dustfront: a real-time strategy game for Android and iOS (Capacitor)",
+  "description": "VIRIT: a real-time strategy game for Android and iOS (Capacitor)",
   "private": true,
   "type": "module",
   "scripts": {

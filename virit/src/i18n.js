@@ -2,7 +2,7 @@
 
 const STR = {
   ru: {
-    title: 'DUSTFRONT',
+    title: 'VIRIT',
     tagline: 'Стратегия в реальном времени',
     play: 'В бой',
     difficulty: 'Сложность',
@@ -84,7 +84,7 @@ const STR = {
     helpGoal: 'Добывайте кристаллы рабочими, стройте склады, казармы и завод, соберите армию и уничтожьте все здания противника.',
   },
   en: {
-    title: 'DUSTFRONT',
+    title: 'VIRIT',
     tagline: 'Real-time strategy',
     play: 'Deploy',
     difficulty: 'Difficulty',
