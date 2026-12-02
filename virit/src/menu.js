@@ -360,7 +360,7 @@ export class Menu {
       <div class="ars-grid">${kinds.map((k) => {
         const u = UNITS[k];
         return `<div class="ars-card"><div class="ars-pic" data-k="${k}"></div><b>${esc(t(k))}</b><small>${esc(t('d_' + k))}</small>
-          <div class="ars-stats"><span>${t('m_hp')} ${u.hp}</span><span>${t('m_cost')} ${u.cost}</span><span>${t('m_speed')} ${u.speed}</span></div></div>`;
+          <div class="ars-stats"><span>${t('m_hp')} ${u.hp}</span><span>${t('m_cost')} ${u.cost * (u.squad || 1)}</span>${u.squad ? `<span>${t('m_squad')} ×${u.squad}</span>` : ''}<span>${t('m_speed')} ${u.speed}</span></div></div>`;
       }).join('')}</div>`;
     // 3D portraits are rendered once and cached by the renderer
     const R = this.g.renderer;

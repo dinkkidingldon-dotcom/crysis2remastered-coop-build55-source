@@ -620,7 +620,7 @@ export class Renderer {
     let best = null, bd = Infinity;
     for (const u of w.units) {
       if (u.dead || !w.isVisible(u)) continue;
-      const s = this.worldToScreen(u.x, u.y, 0.25);
+      const s = this.worldToScreen(u.x, u.y, 0.25 + (u.def.air || 0));
       const r = this.radiusPx(u.x, u.y, u.radius / TILE + 0.1) + slopPx;
       const d = Math.hypot(s.x - sx, s.y - sy);
       if (d < r && d < bd) { bd = d; best = u; }
@@ -730,8 +730,8 @@ export class Renderer {
   vis(x, y) { const w = this.world; return w.viewer < 0 || w.visible[w.tileIdx(x, y)]; }
   hAt(x, y) { return this.terrain.heightAt(x / TILE, y / TILE); }
 
-  explosion(x, y, r, big = false) {
-    const X = x / TILE, Z = y / TILE, Y = this.hAt(x, y) + 0.15;
+  explosion(x, y, r, big = false, lift = 0) {
+    const X = x / TILE, Z = y / TILE, Y = this.hAt(x, y) + 0.15 + lift;
     const R = r / TILE;
     const A = this.fxAdd, S = this.fxSmoke;
     A.spawn(X, Y + 0.3, Z, 0, 0, 0, 0.12, R * 2.4, 0, 1.3, 0.9, 0.5, 0.85, 0, 0);
@@ -750,7 +750,7 @@ export class Renderer {
       const g = 0.2 + Math.random() * 0.1;
       S.spawn(X + Math.cos(a) * R * 0.3, Y + 0.25, Z + Math.sin(a) * R * 0.3, Math.cos(a) * s, 0.6 + Math.random() * 0.8, Math.sin(a) * s, 0.8 + Math.random() * 0.7, R * 1.0, R * 0.9, g, g * 0.96, g * 0.92, 0.45, 1.6, -0.2);
     }
-    this.decalAt(x, y, r * 1.1, '28,22,18', 0.55);
+    if (!lift) this.decalAt(x, y, r * 1.1, '28,22,18', 0.55);
     const c = this.viewCenter();
     const d = Math.hypot(x - c.x, y - c.y) / TILE;
     if (d < 18) this.shake = Math.min(12, this.shake + (big ? 7 : 2.5) * (1 - d / 18));
@@ -764,11 +764,13 @@ export class Renderer {
         if (e.id != null) this.lastShot.set(e.id, this.time);
         if (!this.vis(e.x, e.y) && !this.vis(e.tx, e.ty)) return;
         const wd = WEAPONS[e.w];
-        const hgt = e.w === 'howitzer' ? 1.0 : e.w === 'bunker' ? 0.78 : e.w === 'cannon' ? 0.5 : wd.kind === 'glob' ? 0.55 : 0.36;
+        // aircraft fire from their own altitude, and shots at aircraft go up to them
+        const hgt = e.h ? e.h - 0.08 : e.w === 'howitzer' ? 1.0 : e.w === 'bunker' ? 0.78 : e.w === 'cannon' ? 0.5 : wd.kind === 'glob' ? 0.55 : 0.36;
         const X = e.x / TILE + Math.cos(e.a) * 0.32, Z = e.y / TILE + Math.sin(e.a) * 0.32;
         const Y = this.hAt(e.x, e.y) + hgt;
+        const lift = e.th ? e.th + 0.05 : 0.3;
         if (wd.kind === 'hitscan') {
-          const tY = this.hAt(e.tx, e.ty) + 0.3;
+          const tY = this.hAt(e.tx, e.ty) + lift;
           const c = rgb(wd.tracer || '#ffe08a');
           this.tracers.add(X, Y, Z, e.tx / TILE + (Math.random() - 0.5) * 0.15, tY, e.ty / TILE + (Math.random() - 0.5) * 0.15, c);
           A.spawn(X, Y, Z, 0, 0, 0, 0.05, e.w === 'pistol' ? 0.14 : 0.2, 0, 1.4, 1.05, 0.55, 0.9, 0, 0);
@@ -779,7 +781,7 @@ export class Renderer {
           }
           if (Math.random() < 0.3) S.spawn(X + Math.cos(e.a) * 1.5, Y + 0.2, Z + Math.sin(e.a) * 1.5, 0, 0.8, 0, 1.2, 0.4, 0.8, 0.12, 0.1, 0.09, 0.5, 1, -0.2);
         } else if (wd.kind === 'melee') {
-          const tX = e.tx / TILE, tZ = e.ty / TILE, tY = this.hAt(e.tx, e.ty) + 0.3;
+          const tX = e.tx / TILE, tZ = e.ty / TILE, tY = this.hAt(e.tx, e.ty) + lift;
           for (let i = 0; i < 4; i++) S.spawn(tX, tY, tZ, (Math.random() - 0.5) * 2, 1 + Math.random(), (Math.random() - 0.5) * 2, 0.4, 0.09, 0, 0.35, 0.08, 0.3, 1, 1, 9);
         } else if (wd.kind === 'shell' || wd.kind === 'arc') {
           A.spawn(X, Y, Z, 0, 0, 0, 0.08, wd.kind === 'arc' ? 0.8 : 0.55, 0, 1.5, 1.0, 0.45, 1, 0, 0);
@@ -792,18 +794,31 @@ export class Renderer {
       case 'impact': {
         if (!this.vis(e.x, e.y)) return;
         if (e.kind === 'glob') {
-          const c = e.w === 'acid' ? [0.6, 1.4, 0.3] : [1.1, 0.5, 1.6];
-          const X = e.x / TILE, Z = e.y / TILE, Y = this.hAt(e.x, e.y) + 0.15;
+          const green = e.w === 'acid' || e.w === 'sting', c = green ? [0.6, 1.4, 0.3] : [1.1, 0.5, 1.6];
+          const X = e.x / TILE, Z = e.y / TILE, Y = this.hAt(e.x, e.y) + 0.15 + (e.h || 0);
           for (let i = 0; i < 12; i++) { const a = Math.random() * TAU, s = 1 + Math.random() * 2.5; A.spawn(X, Y, Z, Math.cos(a) * s, 1 + Math.random() * 2, Math.sin(a) * s, 0.5, 0.14, 0.2, c[0], c[1], c[2], 1, 1.5, 9); }
           S.spawn(X, Y, Z, 0, 0.4, 0, 1.2, 0.6, 0.8, c[0] * 0.25, c[1] * 0.25, c[2] * 0.25, 0.5, 1, 0);
-          this.decalAt(e.x, e.y, e.r * 0.9, e.w === 'acid' ? '70,110,30' : '80,30,100', 0.45);
-        } else this.explosion(e.x, e.y, Math.max(10, e.r), e.w === 'howitzer');
+          if (!e.h) this.decalAt(e.x, e.y, e.r * 0.9, green ? '70,110,30' : '80,30,100', 0.45);
+        } else this.explosion(e.x, e.y, Math.max(e.h ? 6 : 10, e.r), e.w === 'howitzer', e.h || 0);
         break;
       }
       case 'death': {
         if (!this.vis(e.x, e.y)) return;
         const X = e.x / TILE, Z = e.y / TILE, Y = this.hAt(e.x, e.y) + 0.2;
-        if (e.vehicle) {
+        if (e.air) {
+          // shot down: a burst up in the air, then the crash where it falls (see the dying actors)
+          if (e.vehicle) {
+            this.explosion(e.x, e.y, e.r, false, e.air);
+            this.timers.push({ t: 0.85, fn: () => {
+              this.explosion(e.x, e.y, e.r * 1.4, true);
+              this.wrecks.push({ X, Z, a: e.a || 0, t: 40, s: Math.max(0.8, e.r / TILE / 0.5) });
+              this.smokers.push({ x: e.x, y: e.y, t: 5, rate: 0.2, acc: 0, fire: true, spread: 0.3 });
+            } });
+          } else {
+            for (let i = 0; i < 10; i++) { const a = Math.random() * TAU, s = 1 + Math.random() * 2; S.spawn(X, Y + e.air, Z, Math.cos(a) * s, Math.random(), Math.sin(a) * s, 0.6, 0.1, 0.05, 0.45, 0.12, 0.4, 1, 1.5, 9); }
+            this.timers.push({ t: 0.8, fn: () => this.decalAt(e.x, e.y, 10, '70,20,80', 0.5) });
+          }
+        } else if (e.vehicle) {
           this.explosion(e.x, e.y, e.r * 1.3, true);
           this.wrecks.push({ X, Z, a: e.a || 0, t: 40, s: Math.max(0.8, e.r / TILE / 0.5) });
           this.smokers.push({ x: e.x, y: e.y, t: 4, rate: 0.22, acc: 0, fire: true, spread: 0.3 });
@@ -970,8 +985,14 @@ export class Renderer {
           a.x = u.x; a.y = u.y; a.angle = u.angle;
           if (!visible) continue;
           if (u.leapT > 0) Y += Math.sin((u.leapT / 0.45) * Math.PI) * 0.45;
+          if (def.air) {
+            // aircraft hover with a slow bob and dip the nose when they fly
+            a.air = def.air; a.vehicle = !!def.vehicle;
+            Y += def.air + Math.sin(t * 1.7 + u.anim) * 0.06;
+            a.pitch = (a.pitch || 0) + ((moving ? -0.16 : 0) - (a.pitch || 0)) * Math.min(1, dt * 3);
+          }
           a.obj.position.set(X, Y, Z);
-          a.obj.rotation.set(0, -u.angle, 0);
+          a.obj.rotation.set(0, -u.angle, a.pitch || 0, 'YXZ');
           const shot = this.lastShot.get(u.id);
           // keep the weapon up between shots while the unit still has someone to shoot at
           const fighting = (shot != null && t - shot < 1.1) || (u.target && !u.target.dead && shot != null && t - shot < 6);
@@ -997,6 +1018,7 @@ export class Renderer {
         if (u.leapT > 0) Y += Math.sin((u.leapT / 0.45) * Math.PI) * 0.45;
         if (u.working > 0) lean = -0.25 + Math.sin(t * 14) * 0.1;
       } else if (moving) Y += Math.sin(t * 20 + u.anim) * 0.006;
+      if (def.air) { Y += def.air + Math.sin(t * 1.7 + u.anim) * 0.06; lean = moving ? -0.16 : 0; }
       tmpE.set(0, -u.angle, lean, 'YXZ');
       tmpQ.setFromEuler(tmpE);
       tmpM.compose(tmpV.set(X, Y, Z), tmpQ, tmpS.set(scl, scl, scl));
@@ -1037,12 +1059,18 @@ export class Renderer {
     }
     for (const a of this.dying) {
       a.deadT += dt;
-      if (a.fall && a.deadT < 0.5) {
+      if (a.air) {
+        // aircraft drop out of the sky, spinning; a gunship becomes the wreck when it hits the ground
+        const k = Math.min(1, a.deadT / 0.85);
+        a.obj.position.y = this.terrain.heightAt(a.x / TILE, a.y / TILE) + a.air * (1 - k * k);
+        if (k < 1) a.obj.rotation.set(0, -a.angle - a.deadT * 5, -0.5 * k, 'YXZ');
+        if (a.vehicle && k >= 1) { a.gone = true; this.scene.remove(a.obj); continue; }
+      } else if (a.fall && a.deadT < 0.5) {
         const k = Math.min(1, a.deadT / 0.45);
         a.obj.rotation.set(0, -a.angle, -k * k * 1.45, 'YXZ');
         a.obj.position.y = this.terrain.heightAt(a.x / TILE, a.y / TILE) + k * 0.06;
       }
-      const lie = a.corpse && !a.corpse.dead ? Math.max(0, 4 - a.corpse.life) : (a.deadT > 4 ? a.deadT - 4 : 0);
+      const lie = a.air && a.deadT < 0.85 ? 0 : a.corpse && !a.corpse.dead ? Math.max(0, 4 - a.corpse.life) : (a.deadT > 4 ? a.deadT - 4 : 0);
       if (lie > 0) a.obj.position.y = this.terrain.heightAt(a.x / TILE, a.y / TILE) - lie * 0.12;
       if (a.corpse && a.corpse.dead) a.gone = true;
       if (!a.corpse && a.deadT > 6) a.gone = true;
@@ -1239,7 +1267,11 @@ export class Renderer {
     for (const p of this.world.projectiles) {
       if (!this.vis(p.x, p.y)) continue;
       const X = p.x / TILE, Z = p.y / TILE;
-      const Y = this.terrain.heightAt(X, Z) + 0.45 + (p.h || 0) / TILE;
+      let Y = this.terrain.heightAt(X, Z) + 0.45 + (p.h || 0) / TILE;
+      if (p.sa || p.ta) {
+        const d0 = Math.hypot(p.tx - p.sx, p.ty - p.sy), k = d0 > 1 ? Math.min(1, Math.hypot(p.x - p.sx, p.y - p.sy) / d0) : 1;
+        Y += (p.sa || 0) * (1 - k) + (p.ta || 0) * k - (p.sa ? 0.4 : 0.15 * k);
+      }
       if (p.kind === 'glob') {
         const c = p.w.color === '#9cff5a' ? [0.7, 1.6, 0.35] : [1.3, 0.55, 1.8];
         P.spawn(X, Y, Z, 0, 0, 0, 0.02, 0.32, 0, c[0], c[1], c[2], 1, 0, 0);
@@ -1373,7 +1405,7 @@ export class Renderer {
       if (u.dead || !w.isVisible(u)) continue;
       const f = u.hp / u.maxHp;
       if (!sel.has(u) && (f >= 0.999 || !close)) continue;
-      const s = this.worldToScreen(u.x, u.y, this.unitHeight(u.kind) + 0.18);
+      const s = this.worldToScreen(u.x, u.y, this.unitHeight(u.kind) + 0.18 + (u.def.air || 0));
       if (s.z > 1) continue;
       const wd = Math.max(18, Math.min(44, this.radiusPx(u.x, u.y, u.radius / TILE) * 2.2));
       bar(s.x, s.y, wd, f, hpCol(f));

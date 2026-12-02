@@ -25,6 +25,8 @@
     { "key": "egg_cluster", "uid": "a630aa96daf840fcb852283ebcecb0e7", "tex": 512 },
     { "key": "egg_sack", "uid": "8383c98eff7141ee925291d9dfb8ebaa", "tex": 1024, "simplify": 0.25 },
     { "key": "pod", "uid": "cf0078ced21e419f972eacec41a9c5c5", "tex": 1024 },
+    { "key": "gunship", "uid": "004d68143e1a4df88e136dbc0a05f181", "tex": 1024, "keepNodes": true },
+    { "key": "stinger", "uid": "30e45b0f76d64aed8a8c587235d6f6e5", "tex": 512 },
     { "key": "refinery", "uid": "74a794f8ef52482e80f78c2f375edb6a", "tex": 1024 },
     { "key": "harvester", "uid": "8ee438c24e994d9ca6c6afb5add305ca", "tex": 1024 }
   ],

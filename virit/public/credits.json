@@ -416,5 +416,23 @@
   "license": "CC0 1.0",
   "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
   "source": "Poly Haven"
+ },
+ "gunship": {
+  "title": "Mi-24 Hind",
+  "author": "Duane's Mind",
+  "authorUrl": "https://sketchfab.com/duanesmind",
+  "url": "https://sketchfab.com/3d-models/mi-24-hind-004d68143e1a4df88e136dbc0a05f181",
+  "license": "CC BY 4.0",
+  "licenseUrl": "http://creativecommons.org/licenses/by/4.0/",
+  "source": "Sketchfab"
+ },
+ "stinger": {
+  "title": "Armored Wasp",
+  "author": "Rodrigo Bento",
+  "authorUrl": "https://sketchfab.com/rodrigobento",
+  "url": "https://sketchfab.com/3d-models/armored-wasp-30e45b0f76d64aed8a8c587235d6f6e5",
+  "license": "CC BY 4.0",
+  "licenseUrl": "http://creativecommons.org/licenses/by/4.0/",
+  "source": "Sketchfab"
  }
 }

@@ -15,18 +15,19 @@ import { withFow } from './shared.js';
 
 export const ASSET_ROOT = 'assets/';
 const HALF_PI = Math.PI / 2;
+const INF_H = 0.68; // every human soldier stands the same height
 
 // In-game look of each kind. Sizes are in tiles: `len` = longest horizontal side, `h` = height.
 // yaw turns the model so that it faces +X. clips name the animations used for each unit state.
 export const DEFS = {
   // humans
-  engineer: { file: 'soldier', weapon: { file: 'wpn_rifle', len: 0.27 }, h: 0.64, yaw: HALF_PI, tint: '#d9a441', tintAmt: 0.4, clips: { idle: 'idle simple', walk: 'simple walk', attack: 'simple shoot', work: 'reload crouch', death: 'simple death' } },
-  rifleman: { file: 'soldier', weapon: { file: 'wpn_rifle', len: 0.32 }, h: 0.68, yaw: HALF_PI, tint: 'team', tintAmt: 0.22, clips: { idle: 'idle simple', walk: 'simple walk', attack: 'simple shoot', death: 'simple death' } },
-  flamer: { file: 'soldier', weapon: { file: 'wpn_flamer', len: 0.36 }, h: 0.7, yaw: HALF_PI, tint: '#55524a', tintAmt: 0.5, clips: { idle: 'idle simple', walk: 'simple walk', attack: 'simple shoot', death: 'simple death' } },
-  rocketeer: { file: 'soldier', weapon: { file: 'wpn_rocket', len: 0.36, grip: 0.45, lift: 0.03, keep: /GreenMetal|RedMetal/ }, h: 0.68, yaw: HALF_PI, tint: '#6d7a52', tintAmt: 0.45, clips: { idle: 'crouch idle', walk: 'simple walk', attack: 'crouch shoot', death: 'crouch death' } },
-  apc: { file: 'apc', len: 1.15, yaw: HALF_PI, turretY: 0.7, tint: 'team', tintAmt: 0.22 },
-  tank: { file: 'tank', len: 1.35, yaw: 0, turretY: 0.62, tint: 'team', tintAmt: 0.2 },
-  artillery: { file: 'artillery', len: 1.45, yaw: -HALF_PI, tint: 'team', tintAmt: 0.2 },
+  engineer: { file: 'soldier', weapon: { file: 'wpn_rifle', len: 0.27 }, h: INF_H, yaw: HALF_PI, tint: 'team', paint: 0.62, clips: { idle: 'idle simple', walk: 'simple walk', attack: 'simple shoot', work: 'reload crouch', death: 'simple death' } },
+  rifleman: { file: 'soldier', weapon: { file: 'wpn_rifle', len: 0.32 }, h: INF_H, yaw: HALF_PI, tint: 'team', paint: 0.82, clips: { idle: 'idle simple', walk: 'simple walk', attack: 'simple shoot', death: 'simple death' } },
+  flamer: { file: 'soldier', weapon: { file: 'wpn_flamer', len: 0.36 }, h: INF_H, yaw: HALF_PI, tint: 'team', paint: 0.82, clips: { idle: 'idle simple', walk: 'simple walk', attack: 'simple shoot', death: 'simple death' } },
+  rocketeer: { file: 'soldier', weapon: { file: 'wpn_rocket', len: 0.36, grip: 0.45, lift: 0.03, keep: /GreenMetal|RedMetal/ }, h: INF_H, yaw: HALF_PI, tint: 'team', paint: 0.82, clips: { idle: 'idle simple', walk: 'simple walk', attack: 'simple shoot', death: 'simple death' } },
+  apc: { file: 'apc', len: 1.15, yaw: HALF_PI, turretY: 0.7, tint: 'team', paint: 0.86 },
+  tank: { file: 'tank', len: 1.35, yaw: 0, turretY: 0.62, tint: 'team', paint: 0.86 },
+  artillery: { file: 'artillery', len: 1.45, yaw: -HALF_PI, tint: 'team', paint: 0.86 },
   // human buildings (footprint in tiles comes from BUILDINGS[kind].size)
   hq: { file: 'hq', fit: 0.96, yaw: 0, tint: 'team', tintAmt: 0.12 },
   generator: { file: 'generator', fit: 0.85, yaw: 0, tint: 'team', tintAmt: 0.1 },
@@ -36,7 +37,10 @@ export const DEFS = {
   bunker: { file: 'bunker', fit: 0.8, yaw: HALF_PI, turretY: 0.6, tint: 'team', tintAmt: 0.15 },
   // extraction plant: the processing line along the back, the unloading dock in front
   refinery: { parts: [['refinery', 0, -0.5, 2.85, HALF_PI], ['crate', 1.05, 0.95, 0.42, 0.3], ['barrel', 0.55, 1.1, 0.28, 0], ['barrel', 0.75, 0.82, 0.28, 0], ['barrel', -1.1, 1.05, 0.28, 0]] },
-  harvester: { file: 'harvester', len: 1.25, yaw: HALF_PI, tint: 'team', tintAmt: 0.15 },
+  harvester: { file: 'harvester', len: 1.25, yaw: HALF_PI, tint: 'team', paint: 0.7 },
+  // aircraft: the rotor turns through the model's own animation
+  gunship: { file: 'gunship', len: 1.5, yaw: HALF_PI, tint: 'team', paint: 0.8, paintHi: 2, clips: { idle: 0, walk: 0, attack: 0 } },
+  helipad: { parts: [['@pad', 0.2, 0.2, 2.55, 0], ['generator', -1.05, -1.05, 0.85, 0], ['crate', 1.15, -1.15, 0.42, 0.3], ['barrel', -1.2, 1.05, 0.28, 0], ['barrel', -0.95, 1.2, 0.28, 0], ['barrier', 1.2, 0.95, 0.75, HALF_PI]] },
   // infected
   scavenger: { file: 'scavenger', len: 0.75, yaw: HALF_PI, tint: 'team', tintAmt: 0.12, clips: { idle: 'Idle', walk: 'Walk', attack: 'Attack(1)', work: 'Attack(2)', death: 'Death' } },
   walker: { file: 'walker', h: 0.7, yaw: HALF_PI, tint: 'team', tintAmt: 0.1, clips: { idle: 'Idle', walk: 'Walk_InPlace', attack: 'Attack', death: 'FallingBack' } },
@@ -45,6 +49,7 @@ export const DEFS = {
   bloater: { file: 'bloater', len: 0.85, yaw: 0, tint: 'team', tintAmt: 0.1 },
   brute: { file: 'brute', h: 1.1, yaw: HALF_PI, tint: 'team', tintAmt: 0.1, clips: { idle: 'Armature|Armature|Armature|Armature|IdleComplete', walk: 'Walk_InPlace', attack: 'Jump' } },
   queen: { file: 'queen', len: 1.4, yaw: HALF_PI, tint: 'team', tintAmt: 0.1, clips: { idle: 'Basic Idle', walk: 'Walk Cycle', attack: 'Shield Block', death: 'Burrow' } },
+  stinger: { file: 'stinger', len: 0.55, yaw: HALF_PI, lift: -0.31, tint: 'team', tintAmt: 0.12, clips: { idle: 'wasp_idle', walk: 'wasp_idle', attack: 'wasp_attack', death: 'wasp_death' } },
   // infected buildings are put together from several organic parts: [file, x, z, size, yaw]
   nest: { parts: [['flesh_blob', 0, 0, 1.9, 0], ['egg_cluster', 0.85, 0.7, 0.9, 1], ['egg_sack', -0.9, 0.6, 0.8, 2], ['pod', 0.7, -0.85, 0.9, 4]] },
   node: { parts: [['egg_cluster', 0, 0, 1.5, 0]] },
@@ -52,6 +57,7 @@ export const DEFS = {
   incubator: { parts: [['egg_sack', -0.55, -0.3, 1.35, 0], ['egg_sack', 0.6, 0.45, 1.1, 2.2], ['egg_cluster', 0.5, -0.8, 1.0, 1]] },
   womb: { parts: [['pod', 0, 0, 2.2, 0.4], ['egg_cluster', -0.9, 0.9, 0.9, 2]] },
   sporetower: { parts: [['flesh_blob', 0, 0, 1.35, 0]] },
+  hive: { parts: [['egg_sack', 0.05, -0.25, 1.75, 0.5], ['pod', -0.9, 0.75, 0.85, 2], ['pod', 0.85, 0.8, 0.75, 4.2], ['egg_cluster', 0.95, -0.95, 0.7, 1], ['egg_cluster', -1.0, -0.9, 0.6, 3]] },
 };
 
 // props scattered over the map
@@ -78,7 +84,7 @@ function allFiles() {
   for (const d of Object.values(DEFS)) {
     if (d.file) s.add(d.file);
     if (d.weapon) s.add(d.weapon.file);
-    if (d.parts) for (const p of d.parts) s.add(p[0]);
+    if (d.parts) for (const p of d.parts) if (p[0][0] !== '@') s.add(p[0]);
   }
   for (const list of Object.values(PROPS)) for (const f of list) s.add(f);
   return [...s];
@@ -156,7 +162,7 @@ export async function loadAssets(onProgress, quality = 'high') {
 
 export const hasModel = (kind) => {
   const d = DEFS[kind];
-  return !!d && (d.parts ? d.parts.every((p) => gltfs.has(p[0])) : gltfs.has(d.file));
+  return !!d && (d.parts ? d.parts.every((p) => p[0][0] === '@' || gltfs.has(p[0])) : gltfs.has(d.file));
 };
 
 // ---------------- one draw call per character ----------------
@@ -267,18 +273,42 @@ function prepMaterial(m) {
   return mat;
 }
 
-// team-coloured copy of a material (cached)
+// team-coloured copy of a material (cached). `tintAmt` multiplies the colour in a little;
+// `paint` repaints the texture in the team colour by its brightness, so camouflage turns into
+// bright team paint while skin, glass and near-black parts keep their own colour.
 export function teamMaterial(mat, colorIdx, def) {
   const tint = def.tint || 'team';
-  const key = mat.uuid + '|' + (tint === 'team' ? colorIdx : tint) + '|' + def.tintAmt;
+  const key = mat.uuid + '|' + (tint === 'team' ? colorIdx : tint) + '|' + def.tintAmt + '|' + (def.paint || 0) + '|' + (def.paintHi || 0);
   let m = teamMats.get(key);
   if (!m) {
     m = prepMaterial(mat);
     const c = new THREE.Color(tint === 'team' ? SLOT_COLORS[colorIdx].main : tint);
-    if (m.color) m.color.lerp(c, def.tintAmt ?? 0.2);
+    if (def.paint) paintMaterial(m, c, def.paint, def.paintHi);
+    else if (m.color) m.color.lerp(c, def.tintAmt ?? 0.2);
     teamMats.set(key, m);
   }
   return m;
+}
+
+const glsl = (x) => x.toFixed(4);
+// `hi`: brightness above which texels keep their colour (white camouflage needs it off)
+function paintMaterial(m, c, amt, hi = 0.96) {
+  const team = `vec3(${glsl(c.r)}, ${glsl(c.g)}, ${glsl(c.b)})`;
+  withFow(m, `fow|paint|${c.getHexString()}|${amt}|${hi}`, (fs) => fs.replace('#include <color_fragment>', `#include <color_fragment>
+    {
+      // work in perceptual space: the texel arrives linear
+      vec3 c0 = diffuseColor.rgb;
+      vec3 cp = sqrt(max(c0, vec3(0.0)));
+      float L = dot(cp, vec3(0.299, 0.587, 0.114));
+      float sr = (cp.r - cp.b) / max(cp.r, 1e-3);
+      float skin = smoothstep(0.07, 0.13, cp.r - cp.g) * smoothstep(0.0, 0.03, cp.g - cp.b) * smoothstep(0.3, 0.42, L)
+        * smoothstep(0.1, 0.18, sr) * (1.0 - smoothstep(0.45, 0.6, sr)) * (1.0 - smoothstep(0.78, 0.88, L));
+      float keep = max(skin, smoothstep(${glsl(hi)}, ${glsl(hi + 0.035)}, L));
+      float dark = 1.0 - smoothstep(0.06, 0.16, L);
+      float k = 0.3 + 1.05 * L;
+      vec3 painted = ${team} * min(k * k, 1.15);
+      diffuseColor.rgb = mix(c0, painted, ${glsl(amt)} * (1.0 - keep) * (1.0 - dark * 0.8));
+    }`));
 }
 
 // ---------------- geometry helpers ----------------
@@ -595,6 +625,8 @@ function actorProto(kind) {
   const byName = (nm) => (typeof nm === 'number' ? gltf.animations[nm] : gltf.animations.find((a) => a.name === nm));
   const fit = fitActor(inner, src, byName(def.clips?.idle ?? def.clips?.walk), def.h ? { h: def.h } : { len: def.len || 0.8 });
   const size = fit.size;
+  // models that hover inside their own file: pull them down to the footprint
+  if (def.lift) { inner.position.y += def.lift; size.y += def.lift; }
   if (def.weapon) attachWeapon(src, def, byName(def.clips?.attack ?? def.clips?.idle));
   src.traverse((o) => {
     if (o.isMesh) { o.castShadow = true; o.receiveShadow = false; o.frustumCulled = false; }
@@ -636,6 +668,7 @@ export function makeBuilding(kind, colorIdx, size) {
   const out = { group: g, height: 0, turret: null, mixers: [] };
   if (def.parts) {
     for (const [file, x, z, sz, yaw] of def.parts) {
+      if (file === '@pad') { g.add(landingPad(x, z, sz)); continue; }
       const gl = gltfs.get(file);
       if (gl.animations.length) {
         // pulsing organic parts keep their own animation
@@ -690,6 +723,40 @@ export function makeBuilding(kind, colorIdx, size) {
   }
   out.height = m.height;
   return out;
+}
+
+// a concrete landing pad with a painted circle and H (drawn once, shared)
+let padMat = null;
+function landingPad(x, z, sz) {
+  if (!padMat) {
+    const c = document.createElement('canvas');
+    c.width = c.height = 256;
+    const g = c.getContext('2d');
+    g.fillStyle = '#6d6c68';
+    g.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 2600; i++) {
+      const v = 90 + Math.random() * 40;
+      g.fillStyle = `rgba(${v},${v},${v - 4},0.35)`;
+      g.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
+    }
+    g.strokeStyle = 'rgba(40,40,38,0.5)';
+    g.lineWidth = 2;
+    for (const p of [86, 170]) { g.beginPath(); g.moveTo(p, 0); g.lineTo(p, 256); g.moveTo(0, p); g.lineTo(256, p); g.stroke(); }
+    g.strokeStyle = '#e7b52c';
+    g.lineWidth = 12;
+    g.beginPath(); g.arc(128, 128, 96, 0, Math.PI * 2); g.stroke();
+    g.fillStyle = '#ecebe4';
+    g.fillRect(84, 70, 22, 116); g.fillRect(150, 70, 22, 116); g.fillRect(84, 117, 88, 22);
+    for (let i = 0; i < 8; i++) { g.fillStyle = i % 2 ? '#e7b52c' : '#1d1d1b'; g.fillRect(i * 32, 0, 32, 8); g.fillRect(i * 32, 248, 32, 8); }
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    padMat = withFow(new THREE.MeshStandardMaterial({ map: tex, roughness: 0.92, metalness: 0 }), 'fow');
+  }
+  const m = new THREE.Mesh(new THREE.BoxGeometry(sz, 0.08, sz), padMat);
+  m.position.set(x, 0.04, z);
+  m.receiveShadow = true;
+  return m;
 }
 
 // vehicle model for instanced drawing

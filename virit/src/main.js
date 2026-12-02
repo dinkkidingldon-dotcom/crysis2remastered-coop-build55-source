@@ -283,8 +283,8 @@ class Game {
   startNow() {
     const s = this.settings;
     const other = s.faction === 'humans' ? 'infected' : 'humans';
-    const players = [{ faction: s.faction, ai: null, color: 0 }];
-    for (let i = 0; i < s.opponents; i++) players.push({ faction: i % 2 === 0 ? other : s.faction, ai: s.difficulty, color: i + 1 });
+    const players = [{ faction: s.faction, ai: null }];
+    for (let i = 0; i < s.opponents; i++) players.push({ faction: i % 2 === 0 ? other : s.faction, ai: s.difficulty });
     const seed = (Math.random() * 4294967295) >>> 0;
     const reg = REGIONS.find((r) => r.id === s.region && !r.locked) || REGIONS[4];
     const w = new World({ seed, size: MAP_SIZES[reg.size] || MAP_SIZES.medium, rich: RICH_K[reg.rich], players, viewer: 0 });
@@ -391,6 +391,9 @@ class Game {
   // ---------- selection ----------
   get viewer() { return this.world.viewer; }
   ownUnits() { return this.sel.filter((e) => !e.dead && e.type === 'unit' && e.owner === this.viewer); }
+  recruiters() {
+    return this.sel.filter((e) => !e.dead && e.type === 'building' && e.owner === this.viewer && e.def.trains);
+  }
   ownBuilding() {
     const b = this.sel[0];
     return this.sel.length === 1 && b && b.type === 'building' && b.owner === this.viewer && !b.dead ? b : null;
@@ -585,9 +588,11 @@ class Game {
     if (this.mode === 'rally') { this.setRallyAt(p.x, p.y, e); return; }
     const own = this.ownUnits();
     if (e && e.type === 'unit' && e.owner === v) {
+      // a tap on a soldier takes the whole squad
+      const squad = e.squad ? w.units.filter((u) => !u.dead && u.squad === e.squad) : [e];
       if (dbl) this.selectSameOnScreen(e.kind);
-      else if (shift) this.setSelection(this.sel.includes(e) ? this.sel.filter((x) => x !== e) : [...own, e]);
-      else this.setSelection([e]);
+      else if (shift) this.setSelection(this.sel.includes(e) ? this.sel.filter((x) => !squad.includes(x)) : [...own, ...squad.filter((x) => !own.includes(x))]);
+      else this.setSelection(squad);
       this.sfx.play('click');
       return;
     }
@@ -619,7 +624,7 @@ class Game {
     this.issue(p.x, p.y, false, e);
   }
 
-  onCommand(act, kind, off) {
+  onCommand(act, kind, off, id) {
     if (this.state !== 'play' || this.paused) return;
     const w = this.world, v = this.viewer, p = w.players[v];
     const units = this.ownUnits();
@@ -648,28 +653,18 @@ class Game {
         this.startPlace(kind);
         break;
       }
-      case 'trainAny': {
-        // queue at the selected building if it can, else at the least busy one that can
-        const sel = this.ownBuilding();
-        let b = sel && sel.built && sel.def.trains && sel.def.trains.includes(kind) ? sel : null;
-        if (!b) {
-          const list = w.buildings.filter((x) => !x.dead && x.owner === v && x.built && x.def.trains && x.def.trains.includes(kind));
-          list.sort((a, c) => a.queue.length - c.queue.length);
-          b = list[0];
-        }
-        if (!b) {
-          const home = Object.keys(BUILDINGS).find((k) => BUILDINGS[k].faction === p.faction && (BUILDINGS[k].trains || []).includes(kind));
-          deny(t('needs') + t(home));
-          return;
-        }
-        const err = w.train(b, kind);
-        if (err) deny(err === 'needs' ? t('needs') + t(UNITS[kind].req) : t(err));
-        else { this.sfx.play('click'); haptic('light'); }
+      case 'pick': {
+        // the army tab lists the production buildings: a tap opens that building's recruiting menu
+        const b = w.buildings.find((x) => String(x.id) === String(id) && !x.dead && x.owner === v);
+        if (!b) return;
+        this.setSelection([b]);
+        this.renderer.centerOn(b.x, b.y);
+        this.sfx.play('click');
         break;
       }
       case 'untrain': {
-        for (const b of w.buildings) {
-          if (b.dead || b.owner !== v || !b.queue) continue;
+        // the newest order of that kind in the selected building(s)
+        for (const b of this.recruiters()) {
           for (let i = b.queue.length - 1; i >= 0; i--) {
             if (b.queue[i].kind === kind) { w.cancelTrain(b, i); this.sfx.play('click'); return; }
           }
@@ -697,9 +692,12 @@ class Game {
         break;
       }
       case 'train': {
-        const b = this.ownBuilding();
-        if (!b) return;
-        const err = w.train(b, kind);
+        // each building recruits on its own: the order goes to the selected one (the least busy
+        // of them when several of one kind are selected)
+        const list = this.recruiters().filter((b) => b.built && b.def.trains.includes(kind));
+        if (!list.length) { deny(t('pickBuilding')); return; }
+        list.sort((a, c) => a.queue.length - c.queue.length);
+        const err = w.train(list[0], kind);
         if (err) deny(err === 'needs' ? t('needs') + t(UNITS[kind].req) : t(err));
         else { this.sfx.play('click'); haptic('light'); }
         void off;

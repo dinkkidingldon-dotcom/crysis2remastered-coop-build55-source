@@ -81,7 +81,7 @@ export class Hud {
       e.preventDefault(); e.stopPropagation();
       this.g.sfx.unlock();
       if (e.button === 2) this.g.onCommand('untrain', b.dataset.kind);
-      else this.g.onCommand(b.dataset.act, b.dataset.kind, b.classList.contains('off'));
+      else this.g.onCommand(b.dataset.act, b.dataset.kind, b.classList.contains('off'), b.dataset.id);
     });
     this.$cameos.addEventListener('contextmenu', (e) => e.preventDefault());
     this.$cmds.addEventListener('pointerdown', (e) => {
@@ -126,7 +126,6 @@ export class Hud {
     this.root.querySelector('#chipRes').title = t(F.resource);
     this.root.querySelector('#chipSup').title = t('supply');
     this.buildKinds = F.builds.slice();
-    this.armyKinds = [...new Set(F.builds.flatMap((k) => BUILDINGS[k].trains || []))];
     this.cmdKey = ''; this.selKey = ''; this.camKey = ''; this.cmdHtml = '';
     this.$toasts.innerHTML = '';
     this.$box.classList.toggle('on', g.boxMode);
@@ -220,44 +219,32 @@ export class Hud {
     else if (own.some((e) => e.type === 'unit' && e.def.role === 'worker')) this.setTab('build');
   }
 
-  // what each production building is doing right now, by unit kind
-  production() {
-    const w = this.g.world, v = w.viewer;
-    const out = new Map();
-    let queued = 0;
-    for (const b of w.buildings) {
-      if (b.dead || b.owner !== v || !b.built || !b.def.trains) continue;
-      for (const k of b.def.trains) {
-        const o = out.get(k) || { producers: 0, count: 0, progress: 0 };
-        o.producers++;
-        out.set(k, o);
-      }
-      b.queue.forEach((q, i) => {
-        const o = out.get(q.kind);
-        o.count++;
-        queued++;
-        if (i === 0) o.progress = Math.max(o.progress, q.t / UNITS[q.kind].time);
-      });
-    }
-    return { byKind: out, queued };
+  // own production buildings selected right now (all of one kind), or null
+  recruiters() {
+    const g = this.g, v = g.world.viewer;
+    const list = g.sel.filter((e) => !e.dead && e.type === 'building' && e.owner === v && e.def.trains);
+    return list.length && list.every((b) => b.kind === list[0].kind) ? list : null;
   }
 
   cameo(act, kind, o) {
-    const state = o.locked ? ' locked' : o.off ? ' off' : '';
+    const state = (o.locked ? ' locked' : o.off ? ' off' : '') + (o.cls ? ' ' + o.cls : '');
     const prog = o.progress > 0 ? `<i class="prog" style="--k:${o.progress.toFixed(3)}"></i>` : '';
     const cnt = o.count ? `<b class="cnt">${o.count}</b>` : '';
     const cost = `<span class="cost${o.poor ? ' poor' : ''}"><img src="${this.resIcon}" alt="">${o.cost}</span>`;
     const lock = o.locked ? `<span class="lock">${SVG.lock}<em>${o.lockText}</em></span>` : '';
-    return `<button class="cameo${state}" data-act="${act}" data-kind="${kind}" title="${o.title}">
-      <img class="pic" src="${this.iconUrl(kind)}" alt="">${prog}${cnt}${cost}${lock}<span class="nm">${t(kind)}</span></button>`;
+    const sq = o.squad > 1 ? `<b class="sq">×${o.squad}</b>` : '';
+    const now = o.now ? `<img class="now" src="${this.iconUrl(o.now)}" alt="">` : '';
+    return `<button class="cameo${state}" data-act="${act}" data-kind="${kind}"${o.id != null ? ` data-id="${o.id}"` : ''} title="${o.title}">
+      <img class="pic" src="${this.iconUrl(kind)}" alt="">${prog}${cnt}${sq}${now}${o.cost != null ? cost : ''}${lock}<span class="nm">${o.name || t(kind)}</span></button>`;
   }
 
   renderCameos() {
     const g = this.g, w = g.world, v = w.viewer, p = w.players[v];
     let html = '';
-    const prod = this.production();
-    this.$armyQ.hidden = !prod.queued;
-    this.set(this.$armyQ, 'armyQ', prod.queued ? String(prod.queued) : '');
+    let queued = 0;
+    for (const b of w.buildings) if (!b.dead && b.owner === v && b.queue) queued += b.queue.length;
+    this.$armyQ.hidden = !queued;
+    this.set(this.$armyQ, 'armyQ', queued ? String(queued) : '');
     if (this.tab === 'build') {
       const placing = g.mode === 'place' && g.place ? g.place.kind : null;
       for (const k of this.buildKinds) {
@@ -270,17 +257,38 @@ export class Hud {
         });
       }
     } else {
-      for (const k of this.armyKinds) {
-        const d = UNITS[k];
-        const st = prod.byKind.get(k);
-        const req = w.reqMet(v, k);
-        const home = this.buildKinds.find((b) => (BUILDINGS[b].trains || []).includes(k));
-        const locked = !st || !req;
-        html += this.cameo('trainAny', k, {
-          cost: d.cost, poor: p.res < d.cost, locked, off: !locked && p.res < d.cost,
-          lockText: !st ? t(home) : t(d.req), title: `${t(k)} · ${d.cost}\n${t('d_' + k)}`,
-          progress: st ? st.progress : 0, count: st ? st.count : 0,
-        });
+      const rec = this.recruiters();
+      if (rec) {
+        // the recruiting menu of the selected building (or of several of the same kind)
+        const built = rec.filter((b) => b.built);
+        for (const k of rec[0].def.trains) {
+          const d = UNITS[k];
+          const req = w.reqMet(v, k);
+          let count = 0, progress = 0;
+          for (const b of built) b.queue.forEach((q, i) => { if (q.kind === k) { count++; if (i === 0) progress = Math.max(progress, q.t / d.time); } });
+          const n = d.squad || 1, cost = d.cost * n;
+          const locked = !built.length || !req;
+          html += this.cameo('train', k, {
+            cost, poor: p.res < cost, locked, off: !locked && p.res < cost, squad: n,
+            lockText: !built.length ? t('s_constructing') : t(d.req), title: `${t(k)}${n > 1 ? ' ×' + n : ''} · ${cost}\n${t('d_' + k)}`,
+            progress, count,
+          });
+        }
+      } else {
+        // no recruiter selected: every production building, tap one to open its menu
+        const list = w.buildings.filter((b) => !b.dead && b.owner === v && b.def.trains);
+        const seen = {};
+        for (const b of list) {
+          seen[b.kind] = (seen[b.kind] || 0) + 1;
+          const many = list.filter((x) => x.kind === b.kind).length > 1;
+          const q = b.queue[0];
+          html += this.cameo('pick', b.kind, {
+            id: b.id, name: t(b.kind) + (many ? ' ' + seen[b.kind] : ''), title: t('pickBuilding'),
+            locked: !b.built, lockText: t('s_constructing'), count: b.queue.length,
+            progress: q ? q.t / UNITS[q.kind].time : 0, now: q ? q.kind : null, cls: 'bld',
+          });
+        }
+        if (!list.length) html = `<div class="cameo-hint">${t('noRecruiters')}</div>`;
       }
     }
     if (html !== this.camKey) { this.camKey = html; this.$cameos.innerHTML = html; }
@@ -367,7 +375,7 @@ export class Hud {
   // digit hotkeys press the cameos of the open tab
   pressCmd(i) {
     const b = this.$cameos.children[i];
-    if (b) this.g.onCommand(b.dataset.act, b.dataset.kind, b.classList.contains('off'));
+    if (b) this.g.onCommand(b.dataset.act, b.dataset.kind, b.classList.contains('off'), b.dataset.id);
   }
 
   renderCmds() {

@@ -1,5 +1,5 @@
 // Computer opponent. Works for any faction through building roles. Omniscient (no fog), handicapped by think rate and income.
-import { TILE, UNITS, BUILDINGS, FACTIONS, DIFFICULTY, MAX_SUPPLY } from './config.js';
+import { TILE, UNITS, BUILDINGS, FACTIONS, DIFFICULTY, MAX_SUPPLY, batchCost, batchSupply } from './config.js';
 import { BLOCK_BUILDING } from './map.js';
 
 const dist = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
@@ -101,11 +101,22 @@ export class AI {
     if (p.supplyCap < MAX_SUPPLY && p.supplyCap - p.supplyUsed < 3 + prod * 2 && !this.pending(K.supply)) return K.supply;
     if (humans && !this.pending('refinery') && t > 200 && p.res > 350 && this.count('refinery') < 1 + Math.min(3, Math.floor(t / 280)) && this.refinerySpot()) return 'refinery';
     if (!humans) {
+      // roots grow straight on green zones and spread the web: first around the nests, then out to
+      // the nearest zones nobody else holds
       const rootsBuilding = this.pending('root');
-      if (!rootsBuilding && this.count('root') < 3 * hqs.length + 1) {
+      if (!rootsBuilding && this.count('root') < Math.min(12, 3 + hqs.length * 2 + Math.floor(t / 180))) {
         for (const h of hqs) {
           if (!h.built) continue;
           const spot = w.findRootSpot(this.pid, h.x, h.y, 8);
+          if (spot) { this.rootSpot = spot; return 'root'; }
+        }
+        const main = this.ctx.main;
+        const near = w.fields
+          .filter((f) => f.total > 1200 && dist((f.cx + 0.5) * TILE, (f.cy + 0.5) * TILE, main.x, main.y) < TILE * 30)
+          .filter((f) => !w.buildings.some((b) => !b.dead && b.owner !== this.pid && dist(b.x, b.y, (f.cx + 0.5) * TILE, (f.cy + 0.5) * TILE) < TILE * 9))
+          .sort((a, b) => dist(a.cx, a.cy, main.x / TILE, main.y / TILE) - dist(b.cx, b.cy, main.x / TILE, main.y / TILE));
+        for (const f of near.slice(0, 3)) {
+          const spot = w.findRootSpot(this.pid, (f.cx + 0.5) * TILE, (f.cy + 0.5) * TILE, 5);
           if (spot) { this.rootSpot = spot; return 'root'; }
         }
       }
@@ -118,6 +129,10 @@ export class AI {
     if (this.count(K.defense) < this.cfg.turrets && this.count(K.barracks, true) && t > 200 && !this.pending(K.defense)) return K.defense;
     if (this.count(K.barracks) < 2 && t > 330 && p.res > 300) return K.barracks;
     if (this.level !== 'easy' && this.count(K.factory) < 2 && t > 520 && p.res > 450) return K.factory;
+    if (K.air && this.count(K.factory, true) && !this.count(K.air) && t > (this.level === 'hard' ? 300 : this.level === 'normal' ? 380 : 520) && p.res > BUILDINGS[K.air].cost) return K.air;
+    // turrets that shoot up when the enemy flies
+    const enemyAir = w.units.some((u) => !u.dead && u.owner !== this.pid && u.def.air && w.isEnemy(this.pid, u.owner));
+    if (enemyAir && this.count(K.defense) < this.cfg.turrets + 2 && this.count(K.barracks, true) && !this.pending(K.defense) && p.res > BUILDINGS[K.defense].cost + 100) return K.defense;
     // the Weave spreads to new green zones with more nests (their web carries the roots)
     if (!humans && hqs.length < 3 && t > 240 && !this.pending(K.hq) && p.res > BUILDINGS[K.hq].cost + 50) {
       const main = this.ctx.main;
@@ -179,28 +194,36 @@ export class AI {
     return false;
   }
 
-  // a 3x3 spot fully on a green zone: our own zones first, nearest to the base, edge of the zone
-  // towards the base so the harvesters keep the rest
+  // a plant beside a rich green zone: our own zones first, nearest to the base; the plant stands
+  // on the edge (or just off the zone) so the harvesters keep the virit
   refinerySpot() {
-    const w = this.w, main = this.ctx.main;
+    const w = this.w, map = w.map, main = this.ctx.main;
     const s = BUILDINGS.refinery.size;
     const plants = this.ctx.blds.filter((b) => b.def.refinery);
     const fields = w.fields
       .filter((f) => f.total > 2000)
       .map((f) => {
         const cx = (f.cx + 0.5) * TILE, cy = (f.cy + 0.5) * TILE;
-        const mine = plants.filter((b) => dist(b.x, b.y, cx, cy) < TILE * 7).length;
+        const mine = plants.filter((b) => dist(b.x, b.y, cx, cy) < TILE * 9).length;
         const enemy = w.buildings.some((b) => !b.dead && b.owner !== this.pid && dist(b.x, b.y, cx, cy) < TILE * 9);
         return { f, cx, cy, score: dist(cx, cy, main.x, main.y) + mine * TILE * 60 + (enemy ? TILE * 40 : 0) };
       })
       .sort((a, b) => a.score - b.score);
-    for (const o of fields) {
-      let best = null, bd = Infinity;
+    for (const o of fields.slice(0, 3)) {
+      let best = null, bs = Infinity;
+      const seen = new Set();
       for (const i of o.f.tiles) {
-        const tx = i % w.map.w - 1, ty = Math.floor(i / w.map.w) - 1;
-        if (!w.canPlace(this.pid, 'refinery', tx, ty)) continue;
-        const d = dist((tx + s / 2) * TILE, (ty + s / 2) * TILE, main.x, main.y);
-        if (d < bd) { bd = d; best = { tx, ty }; }
+        const fx = i % map.w, fy = Math.floor(i / map.w);
+        for (let dy = -s - 1; dy <= 1; dy++) for (let dx = -s - 1; dx <= 1; dx++) {
+          const tx = fx + dx, ty = fy + dy, k = ty * map.w + tx;
+          if (seen.has(k)) continue;
+          seen.add(k);
+          if (!w.canPlace(this.pid, 'refinery', tx, ty)) continue;
+          let on = 0;
+          for (let y = ty; y < ty + s; y++) for (let x = tx; x < tx + s; x++) if (map.fieldId[y * map.w + x] >= 0) on++;
+          const sc = dist((tx + s / 2) * TILE, (ty + s / 2) * TILE, main.x, main.y) / TILE * 0.4 + on * 1.5;
+          if (sc < bs) { bs = sc; best = { tx, ty }; }
+        }
       }
       if (best) return best;
     }
@@ -263,14 +286,17 @@ export class AI {
 
   pickUnit(b) {
     const w = this.w;
-    let enemyTotal = 0, enemyArmored = 0, enemyInfected = 0;
+    let enemyTotal = 0, enemyArmored = 0, enemyInfected = 0, enemyAir = 0;
     for (const u of w.units) {
       if (u.dead || u.owner === this.pid) continue;
       enemyTotal++;
       if (u.def.armor === 'armored') enemyArmored++;
       if (u.def.faction === 'infected') enemyInfected++;
+      if (u.def.air) enemyAir++;
     }
     const arm = enemyTotal ? enemyArmored / enemyTotal : 0.2;
+    // enemy aircraft: lean on the troops that can shoot up
+    const air = enemyTotal ? enemyAir / enemyTotal : 0;
     const inf = enemyTotal ? enemyInfected / enemyTotal : w.players.some((q) => q.id !== this.pid && q.faction === 'infected') ? 0.8 : 0;
     const weights = {};
     for (const k of b.def.trains) {
@@ -278,10 +304,10 @@ export class AI {
       const ud = UNITS[k];
       if (ud.limit && w.countKind(this.pid, k) >= (this.level === 'hard' ? ud.limit : 1)) continue;
       weights[k] = {
-        rifleman: 1, flamer: 0.25 + inf * 1.1, rocketeer: 0.3 + arm * 2,
-        apc: 0.45, tank: 1, artillery: w.countKind(this.pid, 'artillery') < 3 ? 0.4 : 0, harvester: 0,
-        walker: 0.5, leaper: 0.8, spitter: 0.6 + arm * 1.5, bloater: 0.35,
-        brute: 1, queen: 3,
+        rifleman: 1 + air, flamer: (0.25 + inf * 1.1) * (1 - air), rocketeer: 0.3 + arm * 2 + air * 3,
+        apc: 0.45 + air * 1.5, tank: 1 * (1 - air * 0.6), artillery: w.countKind(this.pid, 'artillery') < 3 ? 0.4 * (1 - air) : 0, harvester: 0,
+        walker: 0.5 * (1 - air), leaper: 0.8 * (1 - air), spitter: 0.6 + arm * 1.5 + air * 3, bloater: 0.35 * (1 - air),
+        brute: 1 * (1 - air * 0.6), queen: 3, gunship: 1, stinger: 1,
       }[k] ?? 0.5;
     }
     const keys = Object.keys(weights);
@@ -299,9 +325,8 @@ export class AI {
       if (!b.built || !b.def.trains || b.def.role === 'hq' || b.def.role === 'eco' || b.queue.length >= 2) continue;
       const k = this.pickUnit(b);
       if (!k) continue;
-      const ud = UNITS[k];
-      if (p.res - ud.cost < reserve) continue;
-      if (p.supplyUsed + ud.supply > p.supplyCap) continue;
+      if (p.res - batchCost(k) < reserve) continue;
+      if (p.supplyUsed + batchSupply(k) > p.supplyCap) continue;
       w.train(b, k);
     }
   }

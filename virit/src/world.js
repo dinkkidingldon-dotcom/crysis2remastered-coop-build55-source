@@ -1,5 +1,5 @@
 // Game simulation. No DOM access here, so it also runs headless in Node for AI-vs-AI tests.
-import { TILE, UNITS, BUILDINGS, WEAPONS, FACTIONS, ECON, MAX_SUPPLY, SLOT_COLORS, DIFFICULTY } from './config.js';
+import { TILE, UNITS, BUILDINGS, WEAPONS, FACTIONS, ECON, MAX_SUPPLY, SLOT_COLORS, FACTION_COLORS, DIFFICULTY, squadOf, batchCost, batchSupply } from './config.js';
 import { generateMap, BLOCK_BUILDING } from './map.js';
 import { PathFinder } from './path.js';
 import { mulberry32 } from './rng.js';
@@ -108,6 +108,7 @@ export class World {
     this.fields = fields;
     this.time = 0;
     this.tickN = 0;
+    this.squadN = 0;
     this.nextId = 1;
     this.units = [];
     this.buildings = [];
@@ -151,8 +152,9 @@ export class World {
       this.circles.push(list);
     }
 
+    const colorUse = { humans: 0, infected: 0 };
     this.players = opts.players.map((p, i) => {
-      const colorIdx = p.color ?? i;
+      const colorIdx = p.color ?? FACTION_COLORS[p.faction][colorUse[p.faction]++ % 4];
       return {
         id: i,
         faction: p.faction,
@@ -322,6 +324,10 @@ export class World {
   validTarget(owner, t) {
     return t && !t.dead && (t.type === 'unit' || t.type === 'building') && this.isEnemy(owner, t.owner);
   }
+  // aircraft are reached only by anti-air weapons
+  canHit(src, t) {
+    return !(t && t.type === 'unit' && t.def.air) || !!(src.weapon && src.weapon.aa);
+  }
   rectDist(b, x, y) {
     const x0 = b.tx * TILE, y0 = b.ty * TILE, x1 = x0 + b.size * TILE, y1 = y0 + b.size * TILE;
     const dx = x < x0 ? x0 - x : x > x1 ? x - x1 : 0;
@@ -359,9 +365,10 @@ export class World {
   findTarget(src, range) {
     const owner = src.owner;
     const minR = src.weapon && src.weapon.minRange ? src.weapon.minRange * TILE : 0;
+    const aa = !!(src.weapon && src.weapon.aa);
     let best = null, bestScore = Infinity;
     this.forUnitsNear(src.x, src.y, range + 24, (v) => {
-      if (v.dead || !this.isEnemy(owner, v.owner)) return;
+      if (v.dead || !this.isEnemy(owner, v.owner) || (v.def.air && !aa)) return;
       const d = this.edgeDist(src, v);
       if (d > range || d < minR) return;
       const score = d - (v.weapon && v.def.role !== 'worker' ? 96 : 0);
@@ -446,10 +453,15 @@ export class World {
         // green zones are kept for extraction: only plants and roots stand on them,
         // and only where the player has seen the ground
         const onField = map.fieldId[i] >= 0;
-        if (d.field && (!onField || (pid === this.viewer && !this.explored[i]))) return 'needField';
+        if (d.field === true && (!onField || (pid === this.viewer && !this.explored[i]))) return 'needField';
         if (!d.field && onField) return 'notOnField';
         if (this.players[pid].faction === 'infected' && !d.anywhere && (this.webOwner[i] !== pid || this.web[i] < 0.5)) return 'needWeb';
       }
+    }
+    // roots keep apart, so a green zone holds only a few of them
+    if (d.spacing) {
+      const cx = (tx + d.size / 2) * TILE, cy = (ty + d.size / 2) * TILE, r = d.spacing * TILE;
+      for (const b of this.buildings) if (!b.dead && b.kind === kind && dist(b.x, b.y, cx, cy) < r) return 'tooClose';
     }
     return null;
   }
@@ -494,29 +506,50 @@ export class World {
     if (b.queue.length >= 5) return 'queueFull';
     if (ud.limit && this.countKind(b.owner, kind) >= ud.limit) return 'limit';
     if (!this.reqMet(b.owner, kind)) return 'needs';
-    if (p.res < ud.cost) return 'noMoney';
-    p.res -= ud.cost;
+    const cost = batchCost(kind);
+    if (p.res < cost) return 'noMoney';
+    p.res -= cost;
     b.queue.push({ kind, t: 0, started: false });
     return null;
   }
   cancelTrain(b, idx) {
     const q = b.queue[idx];
     if (!q) return;
-    this.players[b.owner].res += UNITS[q.kind].cost;
+    this.players[b.owner].res += batchCost(q.kind);
+    if (q.started) this.players[b.owner].supplyUsed -= batchSupply(q.kind);
     b.queue.splice(idx, 1);
   }
   setRally(b, x, y, target = null) {
     b.rally = { x, y, target };
   }
 
-  spawnFrom(b, kind) {
+  // a finished order: one unit, or a whole squad that steps out together and keeps its squad id
+  spawnSquad(b, kind) {
+    const n = squadOf(kind);
+    if (n === 1) return [this.spawnFrom(b, kind)];
+    const squad = ++this.squadN;
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const u = this.spawnFrom(b, kind, i > 0, true);
+      u.squad = squad;
+      out.push(u);
+    }
+    const r = b.rally;
+    if (r && r.target && !r.target.dead) this.cmdSmart(out, r.target.x, r.target.y, r.target);
+    else if (r) this.cmdMove(out, r.x, r.y);
+    return out;
+  }
+
+  spawnFrom(b, kind, quiet = false, noOrder = false) {
     const map = this.map;
     const ex = b.tx + Math.floor(b.size / 2), ey = b.ty + b.size;
-    const f = map.nearestFree(ex, ey, ex, ey + 2, 8) || { x: ex, y: ey };
-    const u = this.addUnit(kind, b.owner, (f.x + 0.5) * TILE + (this.rand() - 0.5) * 8, (f.y + 0.5) * TILE + (this.rand() - 0.5) * 8);
+    // aircraft lift off the pad itself; the rest walk or drive out of the door
+    const f = UNITS[kind].air ? { x: b.x / TILE - 0.5, y: b.y / TILE - 0.5 } : map.nearestFree(ex, ey, ex, ey + 2, 8) || { x: ex, y: ey };
+    const u = this.addUnit(kind, b.owner, (f.x + 0.5) * TILE + (this.rand() - 0.5) * 16, (f.y + 0.5) * TILE + (this.rand() - 0.5) * 16);
     const p = this.players[b.owner];
     p.stats.built++;
-    this.emit('trained', { owner: b.owner, kind, x: u.x, y: u.y });
+    if (!quiet) this.emit('trained', { owner: b.owner, kind, x: u.x, y: u.y });
+    if (noOrder) return u;
     const r = b.rally;
     const harv = u.def.role === 'harvester';
     if (r && r.target && !r.target.dead) {
@@ -529,7 +562,7 @@ export class World {
     return u;
   }
 
-  // a harvester with nothing to do goes to the zone nearest to its plant
+  // a harvester with nothing to do drives to the nearest zone with virit
   autoHarvest(u, fid = -1) {
     if (u.def.role !== 'harvester') return false;
     u.order = { type: 'harvest', field: fid, tile: -1, phase: u.carry >= u.def.cap ? 'return' : 'go', t: 0, dock: null };
@@ -690,6 +723,14 @@ export class World {
     u.arrived = false;
   }
   requestPath(u) {
+    if (u.def.air) {
+      // aircraft fly straight over buildings and ruins
+      u.path = u.dest ? [{ x: u.dest.x, y: u.dest.y }] : null;
+      u.pi = 0;
+      u.arrived = !u.path;
+      u.progT = 0; u.lastX = u.x; u.lastY = u.y;
+      return;
+    }
     if (!u.pathPending) {
       u.pathPending = true;
       this.pathQueue.push(u);
@@ -746,7 +787,7 @@ export class World {
       if (b.dead) continue;
       const p = this.players[b.owner];
       if (b.built && b.def.supply) p.supplyCap += b.def.supply;
-      for (const q of b.queue) if (q.started) p.supplyUsed += UNITS[q.kind].supply;
+      for (const q of b.queue) if (q.started) p.supplyUsed += batchSupply(q.kind);
     }
     for (const p of this.players) p.supplyCap = Math.min(MAX_SUPPLY, p.supplyCap);
   }
@@ -784,7 +825,7 @@ export class World {
         if (u.arrived) { u.order = null; u.home = { x: u.x, y: u.y }; }
         break;
       case 'amove': {
-        if (u.target && !this.validTarget(u.owner, u.target)) u.target = null;
+        if (u.target && (!this.validTarget(u.owner, u.target) || !this.canHit(u, u.target))) u.target = null;
         if (!u.target && u.weapon) {
           u.scanT -= dt;
           if (u.scanT <= 0) { u.scanT = 0.25; u.target = this.findTarget(u, def.sight * TILE); }
@@ -796,7 +837,7 @@ export class World {
       }
       case 'attack': {
         const t = o.target;
-        if (!this.validTarget(u.owner, t)) { u.order = null; u.target = null; u.home = { x: u.x, y: u.y }; this.stopMove(u); break; }
+        if (!this.validTarget(u.owner, t) || !this.canHit(u, t)) { u.order = null; u.target = null; u.home = { x: u.x, y: u.y }; this.stopMove(u); break; }
         u.target = t;
         this.engage(u, t, dt);
         break;
@@ -820,7 +861,7 @@ export class World {
       if (u.dest) this.moveTo(u, u.dest.x, u.dest.y, 0);
       return;
     }
-    if (u.target && !this.validTarget(u.owner, u.target)) {
+    if (u.target && (!this.validTarget(u.owner, u.target) || !this.canHit(u, u.target))) {
       u.target = null;
     }
     if (u.target) {
@@ -849,6 +890,7 @@ export class World {
   engage(u, t, dt) {
     const w = u.weapon;
     if (!w) return;
+    if (!this.canHit(u, t)) { u.target = null; return; }
     const d = this.edgeDist(u, t);
     const range = w.range * TILE;
     if (d <= range + (w.kind === 'melee' || w.kind === 'suicide' ? 5 : 0)) {
@@ -935,8 +977,20 @@ export class World {
     else this.moveTo(u, px, py, 0);
   }
 
-  // richest nearby tile of the ordered zone that no other harvester is working; else the zone
-  // nearest to the plant
+  // distance from a point to the nearest tile of a zone that still holds virit
+  fieldDist(f, x, y) {
+    const w = this.map.w;
+    let d = Infinity;
+    for (const i of f.tiles) {
+      if (this.fieldAmt[i] < ECON.minTile) continue;
+      const e = (i % w + 0.5) * TILE - x, g = (Math.floor(i / w) + 0.5) * TILE - y, q = e * e + g * g;
+      if (q < d) d = q;
+    }
+    return Math.sqrt(d);
+  }
+
+  // richest nearby tile of the ordered zone that no other harvester is working; else the nearest
+  // zone with virit left
   pickFieldTile(u, o) {
     const w = this.map.w;
     const claimed = new Set();
@@ -952,12 +1006,11 @@ export class World {
     };
     if (o.field >= 0 && this.fields[o.field]) scan(this.fields[o.field]);
     if (best < 0) {
-      const home = this.nearestRefinery(u.owner, u.x, u.y);
-      const ox = home ? home.x : u.x, oy = home ? home.y : u.y;
-      let pick = null, pd = TILE * 26;
+      // the nearest deposit to the harvester that still holds virit, wherever it is
+      let pick = null, pd = Infinity;
       for (const f of this.fields) {
-        if (f.total < ECON.minTile * 4) continue;
-        const d = dist(ox, oy, f.cx * TILE, f.cy * TILE);
+        if (f.id === o.field || f.total < ECON.minTile * 4) continue;
+        const d = this.fieldDist(f, u.x, u.y);
         if (d < pd) { pd = d; pick = f; }
       }
       if (pick) { o.field = pick.id; scan(pick); }
@@ -1046,7 +1099,7 @@ export class World {
     const mx = src.x + Math.cos(ang) * reach, my = src.y + Math.sin(ang) * reach;
     if (src.type === 'unit') src.firing = 0.12;
     const wname = src.def.weapon;
-    this.emit('shot', { w: wname, x: mx, y: my, tx: t.x, ty: t.y, owner: src.owner, a: ang, id: src.id });
+    this.emit('shot', { w: wname, x: mx, y: my, tx: t.x, ty: t.y, owner: src.owner, a: ang, id: src.id, h: src.def?.air || 0, th: t.def?.air || 0 });
     switch (w.kind) {
       case 'melee':
         this.damage(t, w.dmg, src.owner, w, src);
@@ -1060,7 +1113,7 @@ export class World {
         const dir = Math.atan2(t.y - src.y, t.x - src.x);
         let hitTarget = false;
         this.forUnitsNear(src.x, src.y, range + 24, (v) => {
-          if (v.dead || !this.isEnemy(src.owner, v.owner)) return;
+          if (v.dead || !this.isEnemy(src.owner, v.owner) || v.def.air) return;
           if (this.edgeDist(src, v) > range) return;
           if (Math.abs(angleDiff(dir, Math.atan2(v.y - src.y, v.x - src.x))) > w.cone) return;
           if (v === t) hitTarget = true;
@@ -1087,6 +1140,7 @@ export class World {
           kind: w.kind, w, wname, owner: src.owner, target: t,
           x: mx, y: my, sx: mx, sy: my, tx, ty,
           t: 0, dur: Math.max(0.05, d / (w.speed * TILE)), h: 0, a: ang,
+          sa: src.def?.air || 0, ta: t.def?.air || 0,
         });
       }
     }
@@ -1107,7 +1161,7 @@ export class World {
 
   splash(x, y, r, dmg, owner, w, direct) {
     this.forUnitsNear(x, y, r + 24, (v) => {
-      if (v.dead || !this.isEnemy(owner, v.owner)) return;
+      if (v.dead || !this.isEnemy(owner, v.owner) || (v.def.air && !w.aa && v !== direct)) return;
       const d = Math.max(0, dist(x, y, v.x, v.y) - v.radius);
       if (d > r) return;
       const f = v === direct ? 1 : 1 - 0.5 * (d / r);
@@ -1125,7 +1179,8 @@ export class World {
   damage(t, base, owner, w, attacker) {
     if (t.dead) return;
     const armor = t.type === 'building' ? 'building' : t.def.armor;
-    const m = (w && w.mult && w.mult[armor]) ?? 1;
+    const m = t.type === 'unit' && t.def.air ? (w ? w.aa || 0 : 1) : (w && w.mult && w.mult[armor]) ?? 1;
+    if (m <= 0) return;
     t.hp -= base * m;
     t.lastHit = this.time;
     const p = this.players[t.owner];
@@ -1133,7 +1188,7 @@ export class World {
       p.alertT = this.time;
       this.emit('alert', { x: t.x, y: t.y, owner: t.owner });
     }
-    if (attacker && t.type === 'unit' && !t.order && !t.target && t.weapon && t.def.role !== 'worker' && this.validTarget(t.owner, attacker)) {
+    if (attacker && t.type === 'unit' && !t.order && !t.target && t.weapon && t.def.role !== 'worker' && this.validTarget(t.owner, attacker) && this.canHit(t, attacker)) {
       t.target = attacker;
     }
     if (t.hp <= 0) this.kill(t, owner, w && w.burns);
@@ -1156,7 +1211,7 @@ export class World {
           if (!v.dead && v.owner === e.owner && dist(v.x, v.y, e.x, e.y) < TILE * 8) v.panicT = 3;
         });
       }
-      this.emit('death', { x: e.x, y: e.y, kind: e.kind, owner: e.owner, vehicle: !!e.def.vehicle, r: e.radius, a: e.angle });
+      this.emit('death', { x: e.x, y: e.y, kind: e.kind, owner: e.owner, vehicle: !!e.def.vehicle, r: e.radius, a: e.angle, air: e.def.air || 0 });
     } else if (e.type === 'building') {
       p.stats.buildingsLost++;
       this.removeBuilding(e);
@@ -1210,7 +1265,7 @@ export class World {
       u.x += u.vx * dt;
       u.y += u.vy * dt;
       // stuck detection
-      if (u.path) {
+      if (u.path && !u.def.air) {
         u.progT += dt;
         if (u.progT >= 0.6) {
           const moved = dist(u.x, u.y, u.lastX, u.lastY);
@@ -1244,7 +1299,7 @@ export class World {
           const cell = this.cells[yy * this.cw + xx];
           for (let k = 0; k < cell.length; k++) {
             const v = cell[k];
-            if (v.id <= u.id || v.dead) continue;
+            if (v.id <= u.id || v.dead || !v.def.air !== !u.def.air) continue;
             let ddx = v.x - u.x, ddy = v.y - u.y;
             const rr = u.radius + v.radius;
             let d2 = ddx * ddx + ddy * ddy;
@@ -1264,7 +1319,10 @@ export class World {
         }
       }
     }
-    for (const u of units) if (!u.dead) this.resolveTerrain(u);
+    for (const u of units) {
+      if (u.dead) continue;
+      if (u.def.air) { u.x = Math.max(u.radius, Math.min(this.map.pxW - u.radius, u.x)); u.y = Math.max(u.radius, Math.min(this.map.pxH - u.radius, u.y)); } else this.resolveTerrain(u);
+    }
   }
 
   resolveTerrain(u) {
@@ -1313,7 +1371,7 @@ export class World {
       const item = b.queue[0];
       const ud = UNITS[item.kind];
       if (!item.started) {
-        if (p.supplyUsed + ud.supply > p.supplyCap) {
+        if (p.supplyUsed + batchSupply(item.kind) > p.supplyCap) {
           b.blocked = true;
           if (b.owner === this.viewer && this.time - p.noteT > 10) {
             p.noteT = this.time;
@@ -1322,21 +1380,21 @@ export class World {
         } else {
           item.started = true;
           b.blocked = false;
-          p.supplyUsed += ud.supply;
+          p.supplyUsed += batchSupply(item.kind);
         }
       }
       if (item.started) {
         item.t += dt;
         if (item.t >= ud.time) {
           b.queue.shift();
-          this.spawnFrom(b, item.kind);
+          this.spawnSquad(b, item.kind);
         }
       }
     } else b.blocked = false;
     if (b.weapon) {
       if (b.cd > 0) b.cd -= dt;
       const range = b.weapon.range * TILE;
-      if (b.target && (!this.validTarget(b.owner, b.target) || this.edgeDist(b, b.target) > range)) b.target = null;
+      if (b.target && (!this.validTarget(b.owner, b.target) || !this.canHit(b, b.target) || this.edgeDist(b, b.target) > range)) b.target = null;
       b.scanT -= dt;
       if (!b.target && b.scanT <= 0) {
         b.scanT = 0.3;
@@ -1402,7 +1460,7 @@ export class World {
     } else if (p.target && !p.target.dead) {
       this.damage(p.target, w.dmg, p.owner, w, null);
     }
-    this.emit('impact', { x: p.tx, y: p.ty, w: p.wname, kind: p.kind, r: (w.splash || 0.3) * TILE });
+    this.emit('impact', { x: p.tx, y: p.ty, w: p.wname, kind: p.kind, r: (w.splash || 0.3) * TILE, h: p.ta || 0 });
   }
 
   updateClouds(dt) {

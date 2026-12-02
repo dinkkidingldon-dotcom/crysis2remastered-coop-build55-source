@@ -620,11 +620,47 @@ function harvester(team) {
   return k.build({ height: 0.75 });
 }
 
+// helipad: concrete pad with a painted circle and a small control hut
+function helipad(team) {
+  const k = new Kit();
+  slab(k, 3);
+  k.box(2.5, 0.06, 2.5, P.concrete, [0.2, 0.1, 0.2]);
+  k.torus(0.95, 0.05, P.amber, [0.2, 0.14, 0.2], { rot: [Math.PI / 2, 0, 0] });
+  k.box(0.7, 0.6, 0.7, P.panel, [-1.05, 0.35, -1.05]);
+  k.box(0.74, 0.06, 0.74, team.main, [-1.05, 0.68, -1.05], { flat: true });
+  return k.build({ height: 0.9 });
+}
+// hive: a swollen sac with pods around it
+function hive(team) {
+  const k = new Kit();
+  k.sphere(0.85, P.flesh || '#5a2c3c', [0, 0.7, 0], { ws: 14, hs: 10 });
+  for (const [x, z] of [[-0.9, 0.8], [0.85, 0.8], [0.9, -0.9]]) k.sphere(0.35, P.flesh || '#5a2c3c', [x, 0.3, z], { ws: 10, hs: 6 });
+  k.sphere(0.2, team.main, [0, 1.45, 0], { ws: 8, hs: 6, part: 'glow' });
+  return k.build({ height: 1.6 });
+}
+// gunship: fuselage, stub wings and a rotor disc
+function gunship(team) {
+  const k = new Kit();
+  k.box(1.2, 0.35, 0.32, team.main, [0, 0.35, 0]);
+  k.box(0.6, 0.06, 0.06, P.steelDark, [-0.85, 0.4, 0]);
+  k.box(0.1, 0.05, 0.9, P.steelDark, [0.05, 0.3, 0]);
+  k.cyl(0.85, 0.85, 0.02, P.black, [0, 0.62, 0], { seg: 16 });
+  return k.build({ height: 0.65 });
+}
+// stinger: a wasp-like body with two wings
+function stinger(team) {
+  const k = new Kit();
+  k.sphere(0.22, P.flesh || '#5a2c3c', [0.1, 0.3, 0], { ws: 10, hs: 6 });
+  k.sphere(0.18, team.dark, [-0.25, 0.25, 0], { ws: 10, hs: 6 });
+  k.box(0.3, 0.02, 0.6, '#c8d0d6', [0, 0.45, 0]);
+  return k.build({ height: 0.5 });
+}
+
 const BUILDERS = {
   engineer, rifleman, flamer, rocketeer, apc, tank, artillery,
   scavenger, walker, leaper, spitter, bloater, brute, queen,
-  hq, generator, barracks, factory, purifier, bunker, refinery, harvester,
-  nest, node, root, incubator, womb, sporetower,
+  hq, generator, barracks, factory, purifier, bunker, refinery, harvester, helipad, gunship,
+  nest, node, root, incubator, womb, sporetower, hive, stinger,
 };
 
 const cache = new Map();
