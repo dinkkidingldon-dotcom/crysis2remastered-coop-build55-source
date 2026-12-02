@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -73,11 +74,101 @@ export const PROPS = {
 const PROP_SIZE = { boulder_a: 1.1, boulder_b: 0.9, boulder_c: 1.2, dead_tree_a: 1.6, dead_tree_b: 1.7, stump: 0.5, shrub: 0.7, barrier: 0.8, barrel: 0.32, crate: 0.45, tyre: 0.35, car: 1.4 };
 
 const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+// textures ship as KTX2 (Basis UASTC) and are transcoded to what the GPU reads natively
+// (ASTC or ETC2 on phones, BC7 on desktops), so they stay compressed in video memory
+const ktx2 = new KTX2Loader().setTranscoderPath(`${ASSET_ROOT}basis/`).setWorkerLimit(2);
+export function initGpu(renderer) {
+  ktx2.detectSupport(renderer);
+  loader.setKTX2Loader(ktx2);
+}
+
+// largest texture side per graphics setting: models, ground, facades
+const TEX_MAX = {
+  ultra: { model: 2048, ground: 4096, wall: 2048 },
+  high: { model: 2048, ground: 2048, wall: 1024 },
+  medium: { model: 1024, ground: 1024, wall: 512 },
+  low: { model: 512, ground: 512, wall: 256 },
+};
+// a lower setting simply drops the top mip levels before the texture reaches the GPU
+function dropLevels(tex, max) {
+  const m = tex.mipmaps;
+  if (!m || m.length < 2) return tex;
+  let i = 0;
+  while (i < m.length - 1 && Math.max(m[i].width, m[i].height) > max) i++;
+  if (i) {
+    tex.mipmaps = m.slice(i);
+    tex.image = { width: m[i].width, height: m[i].height };
+  }
+  return tex;
+}
+const TEX_SLOTS = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap', 'alphaMap'];
+const trimmed = new WeakSet();
+function trimModel(scene, max) {
+  scene.traverse((o) => {
+    if (!o.isMesh) return;
+    for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+      for (const k of TEX_SLOTS) {
+        const t = m[k];
+        if (t && t.isCompressedTexture && !trimmed.has(t)) { trimmed.add(t); dropLevels(t, max); }
+      }
+    }
+  });
+}
+// tex/index.json says how many tiles per side a texture was split into (scripts/fetch-assets.mjs)
+let texIndex = null;
+async function texGrid(name) {
+  texIndex ??= fetch(`${ASSET_ROOT}tex/index.json`).then((r) => r.json()).catch(() => ({}));
+  return (await texIndex)[name] || 1;
+}
+// load a texture from tex/; a tiled one is stitched back together level by level, block row by
+// block row (the levels below one block per tile are left out: they cannot be stitched)
+async function loadTiled(name, max) {
+  const grid = await texGrid(name);
+  if (grid === 1) return dropLevels(await ktx2.loadAsync(`${ASSET_ROOT}tex/${name}.ktx2`), max);
+  const tiles = await Promise.all([...Array(grid * grid)].map((_, i) => ktx2.loadAsync(`${ASSET_ROOT}tex/${name}_t${i}.ktx2`)));
+  for (const t of tiles) dropLevels(t, max / grid);
+  const raw = tiles[0].format === THREE.RGBAFormat;
+  const levels = Math.min(...tiles.map((t) => t.mipmaps.length));
+  const mipmaps = [];
+  for (let l = 0; l < levels; l++) {
+    const m0 = tiles[0].mipmaps[l];
+    if (!raw && (m0.width < 4 || m0.height < 4)) break;
+    const bw = raw ? m0.width : Math.ceil(m0.width / 4), bh = raw ? m0.height : Math.ceil(m0.height / 4);
+    const rowBytes = (m0.data.byteLength / (bw * bh)) * bw;
+    const out = new Uint8Array(m0.data.byteLength * grid * grid);
+    let o = 0;
+    for (let ty = 0; ty < grid; ty++) {
+      for (let r = 0; r < bh; r++) {
+        for (let tx = 0; tx < grid; tx++) {
+          const d = tiles[ty * grid + tx].mipmaps[l].data;
+          out.set(new Uint8Array(d.buffer, d.byteOffset + r * rowBytes, rowBytes), o);
+          o += rowBytes;
+        }
+      }
+    }
+    mipmaps.push({ data: out, width: m0.width * grid, height: m0.height * grid });
+  }
+  const t = new THREE.CompressedTexture(mipmaps, mipmaps[0].width, mipmaps[0].height, tiles[0].format, tiles[0].type);
+  t.minFilter = mipmaps.length > 1 ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
+  t.magFilter = THREE.LinearFilter;
+  t.generateMipmaps = false;
+  for (const x of tiles) x.dispose();
+  return t;
+}
+
+async function loadKtx(name, srgb, max, repeat = true) {
+  const t = name.startsWith('tex/') ? await loadTiled(name.slice(4), max) : dropLevels(await ktx2.loadAsync(`${ASSET_ROOT}${name}.ktx2`), max);
+  t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 4;
+  t.needsUpdate = true;
+  return t;
+}
 const gltfs = new Map();
 const statics = new Map();
 const actors = new Map();
 const teamMats = new Map();
-export const env = { hdr: null, ground: null, walls: null, loaded: false };
+export const env = { hdr: null, ground: null, walls: null, concrete: null, mud: null, fx: null, loaded: false };
 
 function allFiles() {
   const s = new Set();
@@ -94,37 +185,31 @@ const GROUND_LAYERS = ['grass', 'dirt', 'asphalt', 'pavement', 'burnt'];
 // facades by building style, then the roof slab
 const WALL_LAYERS = ['wall_concrete', 'wall_brick', 'wall_plaster', 'concrete'];
 
-function loadImage(url) {
-  return new Promise((res, rej) => {
-    const img = new Image();
-    img.onload = () => res(img);
-    img.onerror = () => rej(new Error('image ' + url));
-    img.src = url;
-  });
-}
-
-// photo textures go into two texture arrays (colour and normal), one layer per material
+// photo textures go into two compressed texture arrays (colour and normal), one layer per
+// material: each layer is transcoded on its own, then the mip levels are stacked
 async function loadLayers(names, size) {
-  const c = document.createElement('canvas');
-  c.width = c.height = size;
-  const ctx = c.getContext('2d', { willReadFrequently: true });
   const make = async (suffix, srgb) => {
-    const data = new Uint8Array(size * size * 4 * names.length);
-    for (let i = 0; i < names.length; i++) {
-      const img = await loadImage(`${ASSET_ROOT}tex/${names[i]}_${suffix}.webp`);
-      ctx.drawImage(img, 0, 0, size, size);
-      data.set(ctx.getImageData(0, 0, size, size).data, i * size * size * 4);
+    const texs = await Promise.all(names.map((n) => loadTiled(`${n}_${suffix}`, size)));
+    const top = Math.min(...texs.map((t) => t.mipmaps[0].width));
+    for (const t of texs) dropLevels(t, top);
+    const levels = Math.min(...texs.map((t) => t.mipmaps.length));
+    const mipmaps = [];
+    for (let l = 0; l < levels; l++) {
+      const parts = texs.map((t) => t.mipmaps[l].data);
+      const data = new Uint8Array(parts.reduce((n, p) => n + p.byteLength, 0));
+      let o = 0;
+      for (const p of parts) { data.set(new Uint8Array(p.buffer, p.byteOffset, p.byteLength), o); o += p.byteLength; }
+      mipmaps.push({ data, width: texs[0].mipmaps[l].width, height: texs[0].mipmaps[l].height });
     }
-    const t = new THREE.DataArrayTexture(data, size, size, names.length);
-    t.format = THREE.RGBAFormat;
-    t.type = THREE.UnsignedByteType;
+    const t = new THREE.CompressedArrayTexture(mipmaps, mipmaps[0].width, mipmaps[0].height, names.length, texs[0].format, texs[0].type);
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.minFilter = THREE.LinearMipmapLinearFilter;
     t.magFilter = THREE.LinearFilter;
-    t.generateMipmaps = true;
-    t.anisotropy = 4;
+    t.generateMipmaps = false;
+    t.anisotropy = 8;
     t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     t.needsUpdate = true;
+    for (const x of texs) x.dispose();
     return t;
   };
   return { col: await make('col', true), nrm: await make('nrm', false), layers: names };
@@ -132,13 +217,15 @@ async function loadLayers(names, size) {
 
 export async function loadAssets(onProgress, quality = 'high') {
   if (env.loaded) return;
+  const Q = TEX_MAX[quality] || TEX_MAX.high;
   const files = allFiles();
-  const total = files.length + 3;
+  const total = files.length + 6;
   let n = 0;
   const tick = () => onProgress?.(++n / total);
   const jobs = files.map(async (f) => {
     try {
       const g = await loader.loadAsync(`${ASSET_ROOT}models/${f}.glb`);
+      trimModel(g.scene, Q.model);
       if (g.animations.length) mergeSkinned(g.scene);
       gltfs.set(f, g);
     } catch (err) { console.warn('model', f, err); }
@@ -149,11 +236,27 @@ export async function loadAssets(onProgress, quality = 'high') {
     tick();
   })());
   jobs.push((async () => {
-    try { env.ground = await loadLayers(GROUND_LAYERS, quality === 'high' ? 1024 : 512); } catch (err) { console.warn('ground', err); }
+    try { env.ground = await loadLayers(GROUND_LAYERS, Q.ground); } catch (err) { console.warn('ground', err); }
     tick();
   })());
   jobs.push((async () => {
-    try { env.walls = await loadLayers(WALL_LAYERS, quality === 'high' ? 512 : 256); } catch (err) { console.warn('walls', err); }
+    try { env.walls = await loadLayers(WALL_LAYERS, Q.wall); } catch (err) { console.warn('walls', err); }
+    tick();
+  })());
+  // building pads and organ flesh
+  for (const k of ['concrete', 'mud']) {
+    jobs.push((async () => {
+      try { env[k] = { col: await loadKtx(`tex/${k}_col`, true, Math.min(2048, Q.ground)), nrm: await loadKtx(`tex/${k}_nrm`, false, Math.min(2048, Q.ground)) }; } catch (err) { console.warn(k, err); }
+      tick();
+    })());
+  }
+  // effect atlases (scripts/gen-fx.mjs)
+  jobs.push((async () => {
+    try {
+      const fx = {};
+      for (const k of ['fire', 'smoke', 'flash']) fx[k] = await loadKtx(`fx/${k}`, false, quality === 'low' ? 1024 : 4096, false);
+      env.fx = fx;
+    } catch (err) { console.warn('fx', err); }
     tick();
   })());
   await Promise.all(jobs);

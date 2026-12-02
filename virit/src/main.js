@@ -2,7 +2,7 @@
 import { World } from './world.js';
 import { AI } from './ai.js';
 import { Renderer } from './three/renderer.js';
-import { loadAssets, credits } from './three/assets.js';
+import { loadAssets, credits, initGpu } from './three/assets.js';
 import { Hud } from './hud.js';
 import { Input } from './input.js';
 import { Sfx } from './audio.js';
@@ -20,7 +20,7 @@ const store = {
   },
 };
 
-const QLABEL = { high: 'qHigh', medium: 'qMedium', low: 'qLow' };
+const QLABEL = { ultra: 'qUltra', high: 'qHigh', medium: 'qMedium', low: 'qLow' };
 // phones and tablets start on medium graphics: no bloom, smaller shadows, fewer pixels
 const COARSE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 const DEFAULTS = { lang: null, sound: true, haptics: true, quality: COARSE ? 'medium' : 'high', faction: 'humans', difficulty: 'normal', size: 'medium', opponents: 1, speed: 1, seenHelp: false, region: 'rust', profile: null };
@@ -38,6 +38,7 @@ class Game {
     this.hudEl = document.getElementById('hud');
     this.renderer = new Renderer(this.canvas);
     this.renderer.quality = this.settings.quality;
+    initGpu(this.renderer.gl);
     this.sfx = new Sfx();
     this.sfx.setEnabled(this.settings.sound);
     setHaptics(this.settings.haptics);
@@ -131,6 +132,7 @@ class Game {
             <button class="chipbtn" id="btnGfx">${t('graphics')}: ${t(QLABEL[s.quality] || 'qHigh')}</button>
             <button class="chipbtn" id="btnHaptics">${t('m_haptics')}: ${s.haptics ? t('on') : t('off')}</button>
           </div>
+          <p class="set-note" id="gfxHint" hidden>${t('gfxRestart')}</p>
           <button class="primary" id="btnSettingsClose">${t('close')}</button>
         </div>
       </section>
@@ -202,11 +204,13 @@ class Game {
       $('btnSound2').textContent = label;
     };
     on('btnGfx', () => {
-      const order = ['high', 'medium', 'low'];
+      const order = ['ultra', 'high', 'medium', 'low'];
       this.settings.quality = order[(order.indexOf(this.settings.quality) + 1) % order.length];
       this.save();
       this.renderer.setQuality(this.settings.quality);
       $('btnGfx').textContent = `${t('graphics')}: ${t(QLABEL[this.settings.quality])}`;
+      // textures are cut to size while loading, so their size changes with the next launch
+      $('gfxHint').hidden = false;
     });
     on('btnCreditsClose', () => this.showScreen(this.state === 'menu' ? 'menu' : 'pause'));
     on('btnSound', sound);

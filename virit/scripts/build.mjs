@@ -83,6 +83,9 @@ ${BODY}
   const fonts = fontFaces(false);
   for (const f of fonts.files) copyFileSync(f, join(out, 'fonts', basename(f)));
   if (existsSync(join(root, 'public'))) cpSync(join(root, 'public'), join(out, 'assets'), { recursive: true });
+  // KTX2 transcoder (textures are Basis UASTC, see scripts/ktx.mjs)
+  mkdirSync(join(out, 'assets', 'basis'), { recursive: true });
+  for (const f of ['basis_transcoder.js', 'basis_transcoder.wasm']) copyFileSync(join(root, 'node_modules/three/examples/jsm/libs/basis', f), join(out, 'assets', 'basis', f));
   writeFileSync(join(out, 'main.js'), js);
   writeFileSync(join(out, 'style.css'), minifyCss(fonts.css) + css);
   writeFileSync(join(out, 'index.html'), `<!doctype html>

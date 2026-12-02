@@ -254,25 +254,26 @@ export class Renderer {
     this.wreckGeo = wreckModel();
   }
 
-  // high: bloom, 2048 shadows, retina; medium: 1024 shadows, no bloom; low: no shadows, 1x pixels
+  // ultra: 4K ground textures, 4096 shadows, full retina; high: bloom, 2048 shadows, retina;
+  // medium: 1024 shadows, no bloom; low: no shadows, 1x pixels
+  get top() { return this.quality === 'high' || this.quality === 'ultra'; }
   setQuality(q) {
     this.quality = q;
     this.gl.shadowMap.enabled = q !== 'low';
     if (this.sun) {
       this.sun.castShadow = q !== 'low';
-      const n = q === 'high' ? 2048 : 1024;
+      const n = q === 'ultra' ? 4096 : q === 'high' ? 2048 : 1024;
       if (this.sun.shadow.mapSize.x !== n) { this.sun.shadow.mapSize.set(n, n); this.sun.shadow.map?.dispose(); this.sun.shadow.map = null; }
     }
-    if (q !== 'high') this.composer = null;
+    if (!this.top) this.composer = null;
     this.scene?.traverse((o) => { if (o.material) [].concat(o.material).forEach((m) => { m.needsUpdate = true; }); });
     if (this.world) this.resize(this.w, this.h);
   }
 
   resize(w, h) {
     this.w = w; this.h = h;
-    const hi = this.quality === 'high';
     const dpr = window.devicePixelRatio || 1;
-    this.dpr = hi ? Math.min(dpr, w * h > 1400000 ? 1.25 : 2) : this.quality === 'medium' ? Math.min(dpr, 1.5) : 1;
+    this.dpr = this.quality === 'ultra' ? Math.min(dpr, 2) : this.top ? Math.min(dpr, w * h > 1400000 ? 1.25 : 2) : this.quality === 'medium' ? Math.min(dpr, 1.5) : 1;
     this.gl.setPixelRatio(this.dpr);
     this.gl.setSize(w, h, true);
     this.camera.aspect = w / h;
@@ -287,7 +288,10 @@ export class Renderer {
       this.composer.setSize(w, h);
     }
     const scale = (h * this.dpr) / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)));
-    if (this.fxAdd) for (const f of [this.fxAdd, this.fxSmoke, this.fxProj]) { f.uniforms.uScale.value = scale; f.uniforms.uMaxPx.value = h * this.dpr * 0.22; }
+    if (this.fxAdd) {
+      for (const f of [this.fxAdd, this.fxSmoke, this.fxProj, this.fxFire, this.fxFlash]) { f.uniforms.uScale.value = scale; f.uniforms.uMaxPx.value = h * this.dpr * (f === this.fxFire || f === this.fxSmoke ? 0.4 : 0.22); }
+      this.tracers.uniforms.uPx.value = 1.5 / scale;
+    }
     if (this.world) this.clampCam();
   }
 
@@ -316,8 +320,9 @@ export class Renderer {
     const sun = new THREE.DirectionalLight('#fff1dc', photo ? 2.7 : 2.4);
     sun.castShadow = this.quality !== 'low';
     this.gl.shadowMap.enabled = this.quality !== 'low';
-    const hi = this.quality === 'high';
-    sun.shadow.mapSize.set(hi ? 2048 : 1024, hi ? 2048 : 1024);
+    const hi = this.top;
+    const sm = this.quality === 'ultra' ? 4096 : hi ? 2048 : 1024;
+    sun.shadow.mapSize.set(sm, sm);
     sun.shadow.bias = -0.0006;
     sun.shadow.normalBias = 0.02;
     scene.add(sun, sun.target);
@@ -445,13 +450,9 @@ export class Renderer {
     this.dying = [];
     this.corpseActor = new WeakMap();
     this.lastShot = new Map();
-    if (photo && !this.concreteTex) {
-      this.concreteTex = new THREE.TextureLoader().load(`${ASSET_ROOT}tex/concrete_col.webp`);
-      this.concreteTex.colorSpace = THREE.SRGBColorSpace;
-      this.concreteTex.wrapS = this.concreteTex.wrapT = THREE.RepeatWrapping;
-      this.concreteTex.anisotropy = 4;
-      this.concreteNrm = new THREE.TextureLoader().load(`${ASSET_ROOT}tex/concrete_nrm.webp`);
-      this.concreteNrm.wrapS = this.concreteNrm.wrapT = THREE.RepeatWrapping;
+    if (photo && !this.concreteTex && env.concrete) {
+      this.concreteTex = env.concrete.col;
+      this.concreteNrm = env.concrete.nrm;
     }
     // concrete foundation: worn slabs with joints every tile, stains and darker edges
     this.padMat = this.concreteTex ? withFow(new THREE.MeshStandardMaterial({ map: this.concreteTex, normalMap: this.concreteNrm, roughness: 0.85, color: '#e8e4dc' }), 'concretePad', (fs) => fs
@@ -467,12 +468,9 @@ export class Renderer {
           diffuseColor.rgb *= mix(1.0, 0.7, joint);
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.82, 0.76, 0.66), smoothstep(0.55, 0.85, st) * 0.6);
         }`)) : null;
-    if (photo && !this.fleshTex) {
-      const tl = new THREE.TextureLoader();
-      this.fleshTex = tl.load(`${ASSET_ROOT}tex/mud_col.webp`);
-      this.fleshTex.colorSpace = THREE.SRGBColorSpace;
-      this.fleshNrm = tl.load(`${ASSET_ROOT}tex/mud_nrm.webp`);
-      for (const t of [this.fleshTex, this.fleshNrm]) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; }
+    if (photo && !this.fleshTex && env.mud) {
+      this.fleshTex = env.mud.col;
+      this.fleshNrm = env.mud.nrm;
     }
     this.fleshMat = this.fleshTex ? withFow(new THREE.MeshStandardMaterial({ map: this.fleshTex, normalMap: this.fleshNrm, normalScale: new THREE.Vector2(1.6, 1.6), roughness: 0.32, metalness: 0, color: '#8a4f63' }), 'fow') : null;
     this.corpseBatches = {
@@ -491,10 +489,14 @@ export class Renderer {
     this.buildings = new Map();
     // effects
     this.fxAdd = new Particles(1400, true, 1.4);
-    this.fxSmoke = new Particles(500, false, 1.2);
+    this.fxSmoke = new Particles(600, false, 1.2, 'smoke', 2);
+    this.fxFire = new Particles(500, true, 1.0, 'fire', 8);
+    this.fxFlash = new Particles(160, true, 1.0, 'flash', 2);
     this.fxProj = new Particles(400, true, 1.0);
-    this.tracers = new Tracers(256);
-    scene.add(this.fxSmoke.points, this.fxAdd.points, this.fxProj.points, this.tracers.lines);
+    this.tracers = new Tracers(320);
+    this.fxSmoke.setMap(env.fx?.smoke); this.fxFire.setMap(env.fx?.fire); this.fxFlash.setMap(env.fx?.flash);
+    this.projPrev = new WeakMap();
+    scene.add(this.fxSmoke.points, this.fxFire.points, this.fxAdd.points, this.fxFlash.points, this.fxProj.points, this.tracers.lines);
     this.smokers = [];
     this.timers = [];
     this.lastPos = new Map();
@@ -734,11 +736,15 @@ export class Renderer {
     const X = x / TILE, Z = y / TILE, Y = this.hAt(x, y) + 0.15 + lift;
     const R = r / TILE;
     const A = this.fxAdd, S = this.fxSmoke;
-    A.spawn(X, Y + 0.3, Z, 0, 0, 0, 0.12, R * 2.4, 0, 1.3, 0.9, 0.5, 0.85, 0, 0);
-    const nF = big ? 16 : 8;
-    for (let i = 0; i < nF; i++) {
-      const a = Math.random() * TAU, s = R * (2 + Math.random() * 4);
-      A.spawn(X, Y + 0.2, Z, Math.cos(a) * s * 0.6, 1 + Math.random() * 2.5, Math.sin(a) * s * 0.6, 0.3 + Math.random() * 0.3, R * (0.55 + Math.random() * 0.5), R * 1.2, 1.2, 0.48 + Math.random() * 0.25, 0.12, 0.9, 3.5, 0);
+    A.spawn(X, Y + 0.3, Z, 0, 0, 0, 0.1, R * 1.8, 0, 1.2, 0.8, 0.45, 0.6, 0, 0);
+    this.fxFlash.spawn(X, Y + 0.3, Z, 0, 0, 0, 0.07, R * 2.0, R * 3, 1, 1, 1, 0.8, 0, 0);
+    // rolling fireballs from the flipbook, the biggest in the middle
+    const F = this.fxFire, nF = big ? 7 : 4;
+    F.spawn(X, Y + 0.25, Z, 0, 0.6, 0, big ? 1.05 : 0.8, R * (big ? 2.1 : 1.7), R * 0.7, 1, 1, 1, 0.85, 2, -0.3);
+    for (let i = 1; i < nF; i++) {
+      const a = Math.random() * TAU, s = R * (2 + Math.random() * 3);
+      F.spawn(X + Math.cos(a) * R * 0.4, Y + 0.2 + Math.random() * R * 0.5, Z + Math.sin(a) * R * 0.4, Math.cos(a) * s, 0.8 + Math.random() * 1.6, Math.sin(a) * s,
+        0.55 + Math.random() * 0.45, R * (0.9 + Math.random() * 0.7), R * 0.8, 1, 1, 1, 0.8, 3.2, -0.4);
     }
     for (let i = 0; i < (big ? 10 : 4); i++) {
       const a = Math.random() * TAU, s = 6 + Math.random() * 6;
@@ -772,22 +778,28 @@ export class Renderer {
         if (wd.kind === 'hitscan') {
           const tY = this.hAt(e.tx, e.ty) + lift;
           const c = rgb(wd.tracer || '#ffe08a');
-          this.tracers.add(X, Y, Z, e.tx / TILE + (Math.random() - 0.5) * 0.15, tY, e.ty / TILE + (Math.random() - 0.5) * 0.15, c);
+          this.tracers.add(X, Y, Z, e.tx / TILE + (Math.random() - 0.5) * 0.15, tY, e.ty / TILE + (Math.random() - 0.5) * 0.15, c, 0.08, e.w === 'mg' || e.w === 'bunker' ? 0.034 : 0.026);
           A.spawn(X, Y, Z, 0, 0, 0, 0.05, e.w === 'pistol' ? 0.14 : 0.2, 0, 1.4, 1.05, 0.55, 0.9, 0, 0);
+          this.fxFlash.spawn(X, Y, Z, 0, 0, 0, 0.06, e.w === 'pistol' ? 0.22 : e.w === 'rifle' ? 0.3 : 0.4, 0, 1, 1, 1, 1, 0, 0);
         } else if (wd.kind === 'flame') {
-          for (let i = 0; i < 6; i++) {
-            const a = e.a + (Math.random() - 0.5) * 0.5, s = 4 + Math.random() * 2.5;
-            A.spawn(X, Y, Z, Math.cos(a) * s, 0.4 + Math.random() * 0.6, Math.sin(a) * s, 0.45, 0.18, 1.6, 1.4, 0.55 + Math.random() * 0.35, 0.12, 0.9, 2.6, -0.5);
+          // a tongue of real flame from the fireball flipbook, with a hot glow at the nozzle
+          for (let i = 0; i < 5; i++) {
+            const a = e.a + (Math.random() - 0.5) * 0.45, s = 4 + Math.random() * 2.5;
+            this.fxFire.spawn(X, Y, Z, Math.cos(a) * s, 0.4 + Math.random() * 0.6, Math.sin(a) * s, 0.42 + Math.random() * 0.12, 0.16, 1.3, 1, 1, 1, 0.9, 2.6, -0.5);
           }
+          A.spawn(X, Y, Z, Math.cos(e.a) * 2, 0.2, Math.sin(e.a) * 2, 0.12, 0.25, 0.5, 1.4, 0.7, 0.2, 0.8, 3, 0);
           if (Math.random() < 0.3) S.spawn(X + Math.cos(e.a) * 1.5, Y + 0.2, Z + Math.sin(e.a) * 1.5, 0, 0.8, 0, 1.2, 0.4, 0.8, 0.12, 0.1, 0.09, 0.5, 1, -0.2);
         } else if (wd.kind === 'melee') {
           const tX = e.tx / TILE, tZ = e.ty / TILE, tY = this.hAt(e.tx, e.ty) + lift;
           for (let i = 0; i < 4; i++) S.spawn(tX, tY, tZ, (Math.random() - 0.5) * 2, 1 + Math.random(), (Math.random() - 0.5) * 2, 0.4, 0.09, 0, 0.35, 0.08, 0.3, 1, 1, 9);
         } else if (wd.kind === 'shell' || wd.kind === 'arc') {
           A.spawn(X, Y, Z, 0, 0, 0, 0.08, wd.kind === 'arc' ? 0.8 : 0.55, 0, 1.5, 1.0, 0.45, 1, 0, 0);
+          this.fxFlash.spawn(X, Y, Z, Math.cos(e.a) * 2, 0, Math.sin(e.a) * 2, 0.1, wd.kind === 'arc' ? 1.3 : 0.9, 2, 1, 1, 1, 1, 6, 0);
+          this.fxFire.spawn(X + Math.cos(e.a) * 0.15, Y, Z + Math.sin(e.a) * 0.15, Math.cos(e.a) * 3, 0.3, Math.sin(e.a) * 3, 0.3, wd.kind === 'arc' ? 0.6 : 0.4, 0.6, 1, 1, 1, 1, 7, -0.2);
           for (let i = 0; i < 2; i++) S.spawn(X, Y, Z, Math.cos(e.a) * 1.5 + (Math.random() - 0.5), 0.5, Math.sin(e.a) * 1.5 + (Math.random() - 0.5), 0.8, 0.3, 0.5, 0.5, 0.48, 0.44, 0.45, 1.5, -0.2);
         } else if (wd.kind === 'missile') {
-          for (let i = 0; i < 2; i++) S.spawn(X, Y, Z, -Math.cos(e.a) * 1.5, 0.3, -Math.sin(e.a) * 1.5, 0.6, 0.25, 0.5, 0.55, 0.53, 0.5, 0.45, 1.5, 0);
+          this.fxFlash.spawn(X, Y, Z, 0, 0, 0, 0.08, 0.55, 1.5, 1, 1, 1, 1, 0, 0);
+          for (let i = 0; i < 3; i++) S.spawn(X, Y, Z, -Math.cos(e.a) * 1.5 + (Math.random() - 0.5), 0.3, -Math.sin(e.a) * 1.5 + (Math.random() - 0.5), 0.9, 0.3, 0.7, 0.55, 0.53, 0.5, 0.5, 1.5, -0.1);
         }
         break;
       }
@@ -798,6 +810,7 @@ export class Renderer {
           const X = e.x / TILE, Z = e.y / TILE, Y = this.hAt(e.x, e.y) + 0.15 + (e.h || 0);
           for (let i = 0; i < 12; i++) { const a = Math.random() * TAU, s = 1 + Math.random() * 2.5; A.spawn(X, Y, Z, Math.cos(a) * s, 1 + Math.random() * 2, Math.sin(a) * s, 0.5, 0.14, 0.2, c[0], c[1], c[2], 1, 1.5, 9); }
           S.spawn(X, Y, Z, 0, 0.4, 0, 1.2, 0.6, 0.8, c[0] * 0.25, c[1] * 0.25, c[2] * 0.25, 0.5, 1, 0);
+          this.fxFire.spawn(X, Y + 0.1, Z, 0, 0.5, 0, 0.5, Math.max(0.35, e.r / TILE * 1.6), 0.4, c[0] * 0.55, c[1] * 0.55, c[2] * 0.55, 0.8, 2, 0);
           if (!e.h) this.decalAt(e.x, e.y, e.r * 0.9, green ? '70,110,30' : '80,30,100', 0.45);
         } else this.explosion(e.x, e.y, Math.max(e.h ? 6 : 10, e.r), e.w === 'howitzer', e.h || 0);
         break;
@@ -900,7 +913,7 @@ export class Renderer {
         const Y = this.hAt(s.x, s.y) + 0.3;
         const g = 0.1 + Math.random() * 0.06;
         S.spawn(X, Y, Z, 0.3, 1 + Math.random() * 0.6, 0.1, 1.6 + Math.random() * 0.6, 0.3, 0.5, g, g, g * 0.95, 0.5 * Math.min(1, s.t / 2), 0.6, -0.15);
-        if (s.fire && Math.random() < 0.5) A.spawn(X, Y, Z, 0, 0.8, 0, 0.5, 0.3, 0.3, 1.4, 0.5, 0.1, 1, 1, -0.3);
+        if (s.fire && Math.random() < 0.6) this.fxFire.spawn(X, Y - 0.1, Z, 0, 0.7, 0, 0.55 + Math.random() * 0.3, 0.3 + Math.random() * 0.2, 0.25, 1, 1, 1, 0.9, 1, -0.4);
       }
     }
     this.smokers = this.smokers.filter((s) => s.t > 0);
@@ -1272,16 +1285,27 @@ export class Renderer {
         const d0 = Math.hypot(p.tx - p.sx, p.ty - p.sy), k = d0 > 1 ? Math.min(1, Math.hypot(p.x - p.sx, p.y - p.sy) / d0) : 1;
         Y += (p.sa || 0) * (1 - k) + (p.ta || 0) * k - (p.sa ? 0.4 : 0.15 * k);
       }
+      const prev = this.projPrev.get(p);
+      this.projPrev.set(p, { X, Y, Z });
       if (p.kind === 'glob') {
         const c = p.w.color === '#9cff5a' ? [0.7, 1.6, 0.35] : [1.3, 0.55, 1.8];
         P.spawn(X, Y, Z, 0, 0, 0, 0.02, 0.32, 0, c[0], c[1], c[2], 1, 0, 0);
+        P.spawn(X, Y, Z, 0, 0, 0, 0.02, 0.12, 0, c[0] * 1.6, c[1] * 1.6, c[2] * 1.6, 1, 0, 0);
         if (Math.random() < dt * 25) this.fxAdd.spawn(X, Y, Z, 0, -0.5, 0, 0.3, 0.1, 0, c[0], c[1], c[2], 0.8, 1, 3);
       } else if (p.kind === 'missile') {
-        P.spawn(X, Y, Z, 0, 0, 0, 0.02, 0.3, 0, 1.6, 1.0, 0.4, 1, 0, 0);
-        if (Math.random() < dt * 25) this.fxSmoke.spawn(X, Y, Z, 0, 0.1, 0, 0.6, 0.12, 0.3, 0.55, 0.53, 0.5, 0.45, 2, 0);
+        // hot core, a short exhaust flame and a smoke trail that lingers
+        P.spawn(X, Y, Z, 0, 0, 0, 0.02, 0.34, 0, 1.6, 1.0, 0.4, 1, 0, 0);
+        P.spawn(X, Y, Z, 0, 0, 0, 0.02, 0.12, 0, 2.2, 2.0, 1.6, 1, 0, 0);
+        if (prev) {
+          const bx = X - (X - prev.X) * 1.5, bz = Z - (Z - prev.Z) * 1.5;
+          if (Math.random() < dt * 40) this.fxFire.spawn(bx, Y, bz, 0, 0, 0, 0.18, 0.22, 0.2, 1, 1, 1, 1, 0, 0);
+          if (Math.random() < dt * 30) this.fxSmoke.spawn(bx, Y, bz, (Math.random() - 0.5) * 0.2, 0.15, (Math.random() - 0.5) * 0.2, 1.1 + Math.random() * 0.5, 0.14, 0.35, 0.6, 0.58, 0.55, 0.42, 1.5, -0.05);
+        }
       } else {
         P.spawn(X, Y, Z, 0, 0, 0, 0.02, p.kind === 'arc' ? 0.3 : 0.2, 0, 1.6, 1.2, 0.5, 1, 0, 0);
-        if (p.kind === 'arc' && Math.random() < dt * 30) this.fxSmoke.spawn(X, Y, Z, 0, 0, 0, 0.7, 0.12, 0.35, 0.5, 0.48, 0.45, 0.4, 2, 0);
+        // a glowing streak behind the shell
+        if (prev) this.tracers.add(prev.X, prev.Y, prev.Z, X, Y, Z, [1.0, 0.62, 0.25], 0.12, p.kind === 'arc' ? 0.06 : 0.045, false);
+        if (p.kind === 'arc' && Math.random() < dt * 30) this.fxSmoke.spawn(X, Y, Z, 0, 0, 0, 0.9, 0.12, 0.35, 0.5, 0.48, 0.45, 0.4, 2, 0);
       }
     }
     P.update(0.002);
@@ -1468,7 +1492,7 @@ export class Renderer {
     if (sm.enabled) {
       const k = t.x * 1000 + t.z * 7 + this.dist;
       sm.autoUpdate = false;
-      sm.needsUpdate = this.quality === 'high' || k !== this.shadowKey || (this.shadowTick = (this.shadowTick || 0) + 1) % 2 === 0;
+      sm.needsUpdate = this.top || k !== this.shadowKey || (this.shadowTick = (this.shadowTick || 0) + 1) % 2 === 0;
       this.shadowKey = k;
     }
     this.waterN.offset.set(this.time * 0.012, this.time * 0.008);
@@ -1477,8 +1501,11 @@ export class Renderer {
     this.syncFields(dt);
     this.syncCorpses(dt);
     this.syncProjectiles(dt);
+    if (env.fx) { this.fxSmoke.setMap(env.fx.smoke); this.fxFire.setMap(env.fx.fire); this.fxFlash.setMap(env.fx.flash); }
     this.fxAdd.update(dt);
     this.fxSmoke.update(dt);
+    this.fxFire.update(dt);
+    this.fxFlash.update(dt);
     this.tracers.update(dt);
     this.syncOverlays(dt);
     if (this.composer) this.composer.render(dt);
