@@ -14,6 +14,7 @@ const SVG = {
   back: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12 4l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2.4"/></svg>',
   ok: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.5l4 4 8-9" fill="none" stroke="currentColor" stroke-width="2.6"/></svg>',
   x: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5 5 15" fill="none" stroke="currentColor" stroke-width="2.4"/></svg>',
+  rally: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 18V3" stroke="currentColor" stroke-width="2.2"/><path d="M6 3.5h9l-2.4 3.2L15 10H6z"/></svg>',
   corpse: '<svg viewBox="0 0 20 20" aria-hidden="true"><ellipse cx="10" cy="12" rx="6.5" ry="3.6"/><circle cx="15.2" cy="9" r="2.4"/></svg>',
 };
 
@@ -37,8 +38,7 @@ export class Hud {
         <button class="tool" id="btnIdle">${SVG.idle}<span>${t('idleWorker')}</span><i class="badge" id="idleCount" hidden></i></button>
       </div>
       <div class="mini"><canvas id="mini" aria-label="Minimap"></canvas></div>
-      <div class="sel" id="sel"></div>
-      <div class="cmds" id="cmds"></div>
+      <div class="dock"><div class="sel" id="sel"></div><div class="cmds" id="cmds"></div></div>
       <div class="toasts" id="toasts" aria-live="polite"></div>
       <div class="hint" id="hint" hidden></div>`;
     const $ = (id) => root.querySelector('#' + id);
@@ -112,7 +112,7 @@ export class Hud {
     const key = kind + '|' + p.colorIdx;
     let u = this.icons.get(key);
     if (!u) {
-      const c = this.g.renderer.icon(kind, p.color, p.colorIdx, 96);
+      const c = this.g.renderer.icon(kind, p.colorIdx, 128);
       u = c.toDataURL ? c.toDataURL() : '';
       this.icons.set(key, u);
     }
@@ -177,9 +177,10 @@ export class Hud {
     const sel = g.sel.filter((e) => !e.dead);
     if (sel.length !== g.sel.length) g.setSelection(sel);
     if (!sel.length) {
-      if (this.selKey !== 'none') { this.selKey = 'none'; this.$sel.innerHTML = `<div class="sel-empty">${t('selectHint')}</div>`; }
+      if (this.selKey !== 'none') { this.selKey = 'none'; this.$sel.classList.add('empty'); this.$sel.innerHTML = `<div class="sel-empty">${t('selectHint')}</div>`; }
       return;
     }
+    this.$sel.classList.remove('empty');
     if (sel.length === 1) {
       const e = sel[0];
       const kind = e.type === 'resource' ? 'virit' : e.type === 'corpse' ? null : e.kind;
@@ -225,6 +226,11 @@ export class Hud {
     return `<button class="cmd${opts.off ? ' off' : ''}${opts.on ? ' on' : ''}${opts.wide ? ' wide' : ''}" data-act="${act}" data-kind="${kind || ''}" title="${opts.title || label}">${icon}<span class="nm">${label}</span>${cost}</button>`;
   }
 
+  pressCmd(i) {
+    const b = this.$cmds.children[i];
+    if (b) this.g.onCommand(b.dataset.act, b.dataset.kind, b.classList.contains('off'));
+  }
+
   renderCmds() {
     const g = this.g, w = g.world;
     const p = w.players[w.viewer];
@@ -267,6 +273,7 @@ export class Hud {
           key += req ? 1 : 0;
           html += this.btn('train', k, t(k), { cost: d.cost, off: !req || p.res < d.cost || b.queue.length >= 5, title: `${t(k)}: ${t('d_' + k)}` });
         }
+        html += this.btn('rally', '', t('rally'), { svg: SVG.rally });
       }
     }
     if (key !== this.cmdKey || html !== this.cmdHtml) {
