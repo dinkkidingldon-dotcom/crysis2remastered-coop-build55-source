@@ -226,7 +226,8 @@ export class Input {
     switch (e.code) {
       case 'KeyA': if (!e.ctrlKey) g.onCommand('amove'); break;
       case 'KeyS': g.onCommand('stop'); break;
-      case 'KeyB': g.onCommand(g.buildMenu ? 'back' : 'buildmenu'); break;
+      case 'KeyB': g.hud.setTab('build', true); break;
+      case 'KeyT': g.hud.setTab('army', true); break;
       case 'KeyR': g.onCommand('rally'); break;
       case 'KeyQ': g.selectArmy(); break;
       case 'Period': case 'KeyI': g.nextIdle(); break;

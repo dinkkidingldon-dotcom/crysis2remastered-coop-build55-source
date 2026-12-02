@@ -75,7 +75,11 @@ class Game {
   haptic(k) { haptic(k); }
 
   onResize() {
-    const w = window.innerWidth, h = window.innerHeight;
+    let w = window.innerWidth, h = window.innerHeight;
+    // in a match the battlefield ends where the command console begins
+    const side = this.state === 'play' ? this.hud.sideRect() : null;
+    if (side && side.edge === 'right') w = Math.max(200, Math.round(w - side.size));
+    else if (side) h = Math.max(160, Math.round(h - side.size));
     this.renderer.resize(w, h);
     if (this.world) this.renderer.clampCam();
     this.hud.resize();
@@ -224,6 +228,7 @@ class Game {
     for (const s of this.ui.querySelectorAll('.screen')) s.hidden = s.id !== 'scr-' + name;
     this.hudEl.hidden = !(this.state === 'play');
     document.body.classList.toggle('in-game', this.state === 'play');
+    if (this.renderer.world) this.onResize();
   }
 
   openHelp() {
@@ -312,7 +317,7 @@ class Game {
     this.hud.setup();
     this.hud.hint(null);
     this.showScreen('none');
-    this.hud.resize();
+    this.onResize();
     if (!this.settings.seenHelp) this.openHelp();
   }
 
@@ -625,12 +630,50 @@ class Game {
         break;
       case 'back': this.buildMenu = false; this.sfx.play('click'); break;
       case 'build': {
-        if (!this.buildMenu) return;
         const d = BUILDINGS[kind];
         if (!w.reqMet(v, kind)) { deny(t('needs') + t(d.req)); return; }
         if (p.res < d.cost) { deny(t('noMoney')); return; }
+        // the console builds with the selected workers, or calls the nearest free one
+        if (!units.some((u) => u.def.role === 'worker')) {
+          const c = this.renderer.viewCenter();
+          const all = w.units.filter((u) => !u.dead && u.owner === v && u.def.role === 'worker');
+          if (!all.length) { deny(t('noWorkers')); return; }
+          const idle = this.idleWorkers();
+          const pool = idle.length ? idle : all;
+          pool.sort((a, b) => Math.hypot(a.x - c.x, a.y - c.y) - Math.hypot(b.x - c.x, b.y - c.y));
+          this.setSelection([pool[0]]);
+        }
+        this.buildMenu = true;
         this.sfx.play('click');
         this.startPlace(kind);
+        break;
+      }
+      case 'trainAny': {
+        // queue at the selected building if it can, else at the least busy one that can
+        const sel = this.ownBuilding();
+        let b = sel && sel.built && sel.def.trains && sel.def.trains.includes(kind) ? sel : null;
+        if (!b) {
+          const list = w.buildings.filter((x) => !x.dead && x.owner === v && x.built && x.def.trains && x.def.trains.includes(kind));
+          list.sort((a, c) => a.queue.length - c.queue.length);
+          b = list[0];
+        }
+        if (!b) {
+          const home = Object.keys(BUILDINGS).find((k) => BUILDINGS[k].faction === p.faction && (BUILDINGS[k].trains || []).includes(kind));
+          deny(t('needs') + t(home));
+          return;
+        }
+        const err = w.train(b, kind);
+        if (err) deny(err === 'needs' ? t('needs') + t(UNITS[kind].req) : t(err));
+        else { this.sfx.play('click'); haptic('light'); }
+        break;
+      }
+      case 'untrain': {
+        for (const b of w.buildings) {
+          if (b.dead || b.owner !== v || !b.queue) continue;
+          for (let i = b.queue.length - 1; i >= 0; i--) {
+            if (b.queue[i].kind === kind) { w.cancelTrain(b, i); this.sfx.play('click'); return; }
+          }
+        }
         break;
       }
       case 'confirm':
@@ -674,11 +717,12 @@ class Game {
     }
   }
 
-  onSelAction(act, i) {
+  onSelAction(act, i, kind) {
     const w = this.world;
     this.sfx.play('click');
     if (act === 'clear') this.setSelection([]);
     else if (act === 'only') { const e = this.sel.filter((x) => !x.dead)[i]; if (e) this.setSelection([e]); }
+    else if (act === 'kind') this.setSelection(this.sel.filter((x) => !x.dead && x.kind === kind));
     else if (act === 'cancelq') { const b = this.ownBuilding(); if (b) w.cancelTrain(b, i); }
   }
 

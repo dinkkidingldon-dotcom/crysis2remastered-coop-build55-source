@@ -1,59 +1,89 @@
-// In-game DOM interface: resources, minimap, selection panel, command buttons, toasts.
+// In-game interface: a command console on the right (radar, economy, production tabs with cameos,
+// selection and context orders), quick tools on the left, toasts and hints over the battlefield.
 import { t } from './i18n.js';
 import { UNITS, BUILDINGS, FACTIONS } from './config.js';
 
 const SVG = {
   supply: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 1 3 9.2h4.2L6.3 15 13 6.6H8.7z"/></svg>',
-  pause: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="2" width="3.6" height="12" rx="1"/><rect x="9.4" y="2" width="3.6" height="12" rx="1"/></svg>',
-  box: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="3" width="14" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 2.4"/></svg>',
+  pause: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="2" width="3.6" height="12" rx="0.6"/><rect x="9.4" y="2" width="3.6" height="12" rx="0.6"/></svg>',
+  box: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="3" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 2.4"/></svg>',
   army: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 12l7-6 7 6" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M3 16l7-6 7 6" fill="none" stroke="currentColor" stroke-width="2.2" opacity=".55"/></svg>',
   idle: '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="7" r="3.2"/><path d="M4 17c.6-3.6 3-5.4 6-5.4s5.4 1.8 6 5.4z"/></svg>',
   attack: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 16 15 5M11 4h5v5" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M3 13l4 4" stroke="currentColor" stroke-width="2.4"/></svg>',
-  stop: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4.5" y="4.5" width="11" height="11" rx="2"/></svg>',
-  build: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 17h14M5 17V9l5-4 5 4v8" fill="none" stroke="currentColor" stroke-width="2"/><rect x="8.5" y="11" width="3" height="6"/></svg>',
-  back: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12 4l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2.4"/></svg>',
+  stop: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="5" y="5" width="10" height="10"/></svg>',
   ok: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.5l4 4 8-9" fill="none" stroke="currentColor" stroke-width="2.6"/></svg>',
   x: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5 5 15" fill="none" stroke="currentColor" stroke-width="2.4"/></svg>',
   rally: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 18V3" stroke="currentColor" stroke-width="2.2"/><path d="M6 3.5h9l-2.4 3.2L15 10H6z"/></svg>',
   corpse: '<svg viewBox="0 0 20 20" aria-hidden="true"><ellipse cx="10" cy="12" rx="6.5" ry="3.6"/><circle cx="15.2" cy="9" r="2.4"/></svg>',
+  lock: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4.5" y="9" width="11" height="8" rx="1"/><path d="M7 9V6.5a3 3 0 0 1 6 0V9" fill="none" stroke="currentColor" stroke-width="2"/></svg>',
+  build: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 17h14M5 17V9l5-4 5 4v8" fill="none" stroke="currentColor" stroke-width="2"/><rect x="8.5" y="11" width="3" height="6"/></svg>',
 };
 
 const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const hpColor = (k) => (k > 0.6 ? 'var(--good)' : k > 0.3 ? 'var(--warn)' : 'var(--bad)');
 
 export class Hud {
   constructor(game, root) {
     this.g = game;
     this.root = root;
     this.icons = new Map();
+    this.tab = 'build';
     root.innerHTML = `
-      <div class="topbar">
-        <div class="chip res" id="chipRes"><img id="resIco" alt=""><b id="res">0</b></div>
-        <div class="chip sup" id="chipSup">${SVG.supply}<b id="sup">0/0</b></div>
-        <div class="chip clock" id="clock">0:00</div>
-        <button class="btn-icon" id="btnPause" aria-label="${t('paused')}">${SVG.pause}</button>
-      </div>
       <div class="tools">
-        <button class="tool" id="btnBox">${SVG.box}<span>${t('boxSelect')}</span></button>
-        <button class="tool" id="btnArmy">${SVG.army}<span>${t('army')}</span></button>
-        <button class="tool" id="btnIdle">${SVG.idle}<span>${t('idleWorker')}</span><i class="badge" id="idleCount" hidden></i></button>
+        <button class="tool" id="btnBox" title="${t('boxSelect')}">${SVG.box}<span>${t('boxSelect')}</span></button>
+        <button class="tool" id="btnArmy" title="${t('army')}">${SVG.army}<span>${t('army')}</span></button>
+        <button class="tool" id="btnIdle" title="${t('idleWorker')}">${SVG.idle}<span>${t('idleWorker')}</span><i class="badge" id="idleCount" hidden></i></button>
       </div>
-      <div class="mini"><canvas id="mini" aria-label="Minimap"></canvas></div>
-      <div class="dock"><div class="sel" id="sel"></div><div class="cmds" id="cmds"></div></div>
+      <aside class="side" id="side">
+        <div class="side-top">
+          <div class="radar"><canvas id="mini" aria-label="${t('radar')}"></canvas></div>
+          <div class="econ">
+            <div class="meter res" id="chipRes"><img id="resIco" alt=""><b id="res">0</b></div>
+            <div class="meter sup" id="chipSup">${SVG.supply}<b id="sup">0/0</b></div>
+            <div class="econ-row">
+              <span class="clock" id="clock">0:00</span>
+              <button class="btn-icon" id="btnPause" aria-label="${t('paused')}">${SVG.pause}</button>
+            </div>
+          </div>
+        </div>
+        <div class="tabs" role="tablist">
+          <button role="tab" data-tab="build" id="tabBuild">${t('tabBuild')}</button>
+          <button role="tab" data-tab="army" id="tabArmy">${t('tabArmy')}<i class="badge" id="armyQ" hidden></i></button>
+        </div>
+        <div class="cameos" id="cameos"></div>
+        <div class="selpanel">
+          <div class="sel" id="sel"></div>
+          <div class="cmds" id="cmds"></div>
+        </div>
+      </aside>
       <div class="toasts" id="toasts" aria-live="polite"></div>
       <div class="hint" id="hint" hidden></div>`;
     const $ = (id) => root.querySelector('#' + id);
+    this.$side = $('side');
     this.$res = $('res'); this.$sup = $('sup'); this.$clock = $('clock'); this.$resIco = $('resIco');
     this.$sel = $('sel'); this.$cmds = $('cmds'); this.$toasts = $('toasts'); this.$hint = $('hint');
+    this.$cameos = $('cameos'); this.$armyQ = $('armyQ');
     this.$mini = $('mini'); this.miniCtx = this.$mini.getContext('2d');
     this.$idle = $('idleCount'); this.$box = $('btnBox');
-    this.cmdKey = ''; this.selKey = ''; this.selT = 0; this.last = {};
+    this.cmdKey = ''; this.selKey = ''; this.camKey = ''; this.selT = 0; this.last = {};
 
     const tap = (id, fn) => $(id).addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); this.g.sfx.unlock(); fn(); });
     tap('btnPause', () => this.g.pause());
     tap('btnBox', () => { this.g.boxMode = !this.g.boxMode; this.$box.classList.toggle('on', this.g.boxMode); this.g.sfx.play('click'); });
     tap('btnArmy', () => this.g.selectArmy());
     tap('btnIdle', () => this.g.nextIdle());
+    tap('tabBuild', () => this.setTab('build', true));
+    tap('tabArmy', () => this.setTab('army', true));
 
+    this.$cameos.addEventListener('pointerdown', (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      e.preventDefault(); e.stopPropagation();
+      this.g.sfx.unlock();
+      if (e.button === 2) this.g.onCommand('untrain', b.dataset.kind);
+      else this.g.onCommand(b.dataset.act, b.dataset.kind, b.classList.contains('off'));
+    });
+    this.$cameos.addEventListener('contextmenu', (e) => e.preventDefault());
     this.$cmds.addEventListener('pointerdown', (e) => {
       const b = e.target.closest('button');
       if (!b) return;
@@ -65,9 +95,11 @@ export class Hud {
       const b = e.target.closest('[data-act]');
       if (!b) return;
       e.preventDefault(); e.stopPropagation();
-      this.g.onSelAction(b.dataset.act, Number(b.dataset.i));
+      this.g.onSelAction(b.dataset.act, Number(b.dataset.i), b.dataset.kind);
     });
-    // minimap: tap/drag to move the camera
+    // the console swallows touches so they never reach the battlefield underneath
+    this.$side.addEventListener('pointerdown', (e) => e.stopPropagation());
+    // radar: tap/drag to move the camera
     let miniDrag = false;
     const miniMove = (e) => {
       const r = this.$mini.getBoundingClientRect();
@@ -86,22 +118,34 @@ export class Hud {
   setup() {
     const g = this.g, w = g.world, p = w.players[w.viewer];
     this.icons.clear();
-    const res = FACTIONS[p.faction].resource;
-    this.resIcon = this.iconUrl(res);
+    const F = FACTIONS[p.faction];
+    this.root.dataset.fac = p.faction;
+    this.resIcon = this.iconUrl(F.resource);
     this.$resIco.src = this.resIcon;
-    this.$resIco.alt = t(res);
-    this.root.querySelector('#chipRes').title = t(res);
+    this.$resIco.alt = t(F.resource);
+    this.root.querySelector('#chipRes').title = t(F.resource);
     this.root.querySelector('#chipSup').title = t('supply');
-    this.cmdKey = ''; this.selKey = '';
+    this.buildKinds = F.builds.slice();
+    this.armyKinds = [...new Set(F.builds.flatMap((k) => BUILDINGS[k].trains || []))];
+    this.cmdKey = ''; this.selKey = ''; this.camKey = ''; this.cmdHtml = '';
     this.$toasts.innerHTML = '';
     this.$box.classList.toggle('on', g.boxMode);
+    this.setTab('build');
     this.resize();
+  }
+
+  // the part of the screen the console covers: 'right' panel in landscape, 'bottom' in portrait
+  sideRect() {
+    if (this.root.hidden) return null;
+    const r = this.$side.getBoundingClientRect();
+    if (!r.width || !r.height) return null;
+    return r.left > 1 ? { edge: 'right', size: window.innerWidth - r.left } : { edge: 'bottom', size: window.innerHeight - r.top };
   }
 
   resize() {
     const r = this.$mini.getBoundingClientRect();
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    this.miniSize = Math.max(60, Math.round(r.width * dpr));
+    this.miniSize = Math.max(60, Math.round(Math.min(r.width, r.height) * dpr));
     this.$mini.width = this.miniSize;
     this.$mini.height = this.miniSize;
   }
@@ -117,6 +161,13 @@ export class Hud {
       this.icons.set(key, u);
     }
     return u;
+  }
+
+  setTab(tab, user = false) {
+    this.tab = tab;
+    if (user) { this.g.sfx.play('click'); this.tabPinned = 3; }
+    for (const b of this.root.querySelectorAll('.tabs button')) b.setAttribute('aria-selected', String(b.dataset.tab === tab));
+    this.camKey = '';
   }
 
   toast(msg, kind = '') {
@@ -151,9 +202,88 @@ export class Hud {
     this.set(this.$idle, 'idle', idle ? String(idle) : '');
     this.$idle.hidden = !idle;
     g.renderer.drawMinimap(this.miniCtx, this.miniSize, dt);
+    if (this.tabPinned > 0) this.tabPinned -= dt;
     this.selT -= dt;
-    if (this.selT <= 0) { this.selT = 0.15; this.renderSel(); }
+    if (this.selT <= 0) { this.selT = 0.15; this.autoTab(); this.renderSel(); this.renderCameos(); }
     this.renderCmds();
+  }
+
+  // follow the selection: a worker opens construction, a production building opens the army tab
+  autoTab() {
+    if (this.tabPinned > 0) return;
+    const g = this.g;
+    const own = g.sel.filter((e) => !e.dead && e.owner === g.world.viewer);
+    const key = own.map((e) => e.id).join(',');
+    if (key === this.autoKey) return;
+    this.autoKey = key;
+    if (own.length === 1 && own[0].type === 'building' && own[0].def.trains) this.setTab('army');
+    else if (own.some((e) => e.type === 'unit' && e.def.role === 'worker')) this.setTab('build');
+  }
+
+  // what each production building is doing right now, by unit kind
+  production() {
+    const w = this.g.world, v = w.viewer;
+    const out = new Map();
+    let queued = 0;
+    for (const b of w.buildings) {
+      if (b.dead || b.owner !== v || !b.built || !b.def.trains) continue;
+      for (const k of b.def.trains) {
+        const o = out.get(k) || { producers: 0, count: 0, progress: 0 };
+        o.producers++;
+        out.set(k, o);
+      }
+      b.queue.forEach((q, i) => {
+        const o = out.get(q.kind);
+        o.count++;
+        queued++;
+        if (i === 0) o.progress = Math.max(o.progress, q.t / UNITS[q.kind].time);
+      });
+    }
+    return { byKind: out, queued };
+  }
+
+  cameo(act, kind, o) {
+    const state = o.locked ? ' locked' : o.off ? ' off' : '';
+    const prog = o.progress > 0 ? `<i class="prog" style="--k:${o.progress.toFixed(3)}"></i>` : '';
+    const cnt = o.count ? `<b class="cnt">${o.count}</b>` : '';
+    const cost = `<span class="cost${o.poor ? ' poor' : ''}"><img src="${this.resIcon}" alt="">${o.cost}</span>`;
+    const lock = o.locked ? `<span class="lock">${SVG.lock}<em>${o.lockText}</em></span>` : '';
+    return `<button class="cameo${state}" data-act="${act}" data-kind="${kind}" title="${o.title}">
+      <img class="pic" src="${this.iconUrl(kind)}" alt="">${prog}${cnt}${cost}${lock}<span class="nm">${t(kind)}</span></button>`;
+  }
+
+  renderCameos() {
+    const g = this.g, w = g.world, v = w.viewer, p = w.players[v];
+    let html = '';
+    const prod = this.production();
+    this.$armyQ.hidden = !prod.queued;
+    this.set(this.$armyQ, 'armyQ', prod.queued ? String(prod.queued) : '');
+    if (this.tab === 'build') {
+      const placing = g.mode === 'place' && g.place ? g.place.kind : null;
+      for (const k of this.buildKinds) {
+        const d = BUILDINGS[k];
+        const req = w.reqMet(v, k);
+        html += this.cameo('build', k, {
+          cost: d.cost, poor: p.res < d.cost, locked: !req, off: req && p.res < d.cost,
+          lockText: req ? '' : t(d.req), title: `${t(k)} · ${d.cost}\n${t('d_' + k)}`,
+          count: placing === k ? '●' : 0,
+        });
+      }
+    } else {
+      for (const k of this.armyKinds) {
+        const d = UNITS[k];
+        const st = prod.byKind.get(k);
+        const req = w.reqMet(v, k);
+        const home = this.buildKinds.find((b) => (BUILDINGS[b].trains || []).includes(k));
+        const locked = !st || !req;
+        html += this.cameo('trainAny', k, {
+          cost: d.cost, poor: p.res < d.cost, locked, off: !locked && p.res < d.cost,
+          lockText: !st ? t(home) : t(d.req), title: `${t(k)} · ${d.cost}\n${t('d_' + k)}`,
+          progress: st ? st.progress : 0, count: st ? st.count : 0,
+        });
+      }
+    }
+    if (html !== this.camKey) { this.camKey = html; this.$cameos.innerHTML = html; }
   }
 
   statusOf(e) {
@@ -177,10 +307,10 @@ export class Hud {
     const sel = g.sel.filter((e) => !e.dead);
     if (sel.length !== g.sel.length) g.setSelection(sel);
     if (!sel.length) {
-      if (this.selKey !== 'none') { this.selKey = 'none'; this.$sel.classList.add('empty'); this.$sel.innerHTML = `<div class="sel-empty">${t('selectHint')}</div>`; }
+      if (this.selKey !== 'none') { this.selKey = 'none'; this.$sel.className = 'sel empty'; this.$sel.innerHTML = `<div class="sel-empty">${t('selectHint')}</div>`; }
       return;
     }
-    this.$sel.classList.remove('empty');
+    this.$sel.className = 'sel';
     if (sel.length === 1) {
       const e = sel[0];
       const kind = e.type === 'resource' ? 'virit' : e.type === 'corpse' ? null : e.kind;
@@ -191,94 +321,71 @@ export class Hud {
       if (e.type === 'building' && own && e.queue.length) {
         queue = '<div class="queue">' + e.queue.map((q, i) => {
           const k = i === 0 ? q.t / UNITS[q.kind].time : 0;
-          return `<button class="qslot" data-act="cancelq" data-i="${i}" aria-label="${t('cancel')}"><img src="${this.iconUrl(q.kind)}" alt=""><i style="height:${Math.round(k * 100)}%"></i></button>`;
+          return `<button class="qslot" data-act="cancelq" data-i="${i}" aria-label="${t('cancel')}"><img src="${this.iconUrl(q.kind)}" alt=""><i style="height:${Math.round((1 - k) * 100)}%"></i></button>`;
         }).join('') + '</div>';
       }
       const hpTxt = hp != null ? `${Math.ceil(e.hp)}/${e.maxHp}` : '';
       const st = this.statusOf(e);
-      const desc = own && e.type !== 'resource' ? t('d_' + e.kind) : '';
       const html = `<div class="sel-one">
           ${kind ? `<img class="portrait" src="${this.iconUrl(kind, e.owner >= 0 ? e.owner : undefined)}" alt="">` : ''}
           <div class="info">
             <div class="nm">${name}</div>
-            ${hp != null ? `<div class="hpbar"><i style="width:${Math.round(hp * 100)}%;background:${hp > 0.6 ? 'var(--good)' : hp > 0.3 ? 'var(--warn)' : 'var(--bad)'}"></i></div>` : ''}
+            ${hp != null ? `<div class="hpbar"><i style="width:${Math.round(hp * 100)}%;background:${hpColor(hp)}"></i></div>` : ''}
             <div class="st">${[hpTxt, st].filter(Boolean).join(' · ')}</div>
-            ${queue || (desc ? `<div class="desc">${desc}</div>` : '')}
+            ${queue}
           </div>
           <button class="x" data-act="clear" data-i="0" aria-label="${t('deselect')}">${SVG.x}</button>
         </div>`;
       if (html !== this.selKey) { this.selKey = html; this.$sel.innerHTML = html; }
       return;
     }
-    const shown = sel.slice(0, 18);
-    const html = `<div class="sel-many"><div class="grid">${shown.map((u, i) => {
-      const hp = u.hp / u.maxHp;
-      return `<button class="u" data-act="only" data-i="${i}"><img src="${this.iconUrl(u.kind, u.owner)}" alt="${t(u.kind)}"><i style="width:${Math.round(hp * 100)}%;background:${hp > 0.6 ? 'var(--good)' : hp > 0.3 ? 'var(--warn)' : 'var(--bad)'}"></i></button>`;
-    }).join('')}${sel.length > 18 ? `<span class="more">+${sel.length - 18}</span>` : ''}</div>
+    // several: grouped by kind, tap a group to keep only it
+    const groups = new Map();
+    for (const u of sel) {
+      const gr = groups.get(u.kind) || { kind: u.kind, owner: u.owner, n: 0, hp: 0 };
+      gr.n++; gr.hp += u.hp / u.maxHp;
+      groups.set(u.kind, gr);
+    }
+    const html = `<div class="sel-many"><div class="grid">${[...groups.values()].map((gr) => {
+      const hp = gr.hp / gr.n;
+      return `<button class="u" data-act="kind" data-i="0" data-kind="${gr.kind}" title="${t(gr.kind)}"><img src="${this.iconUrl(gr.kind, gr.owner)}" alt="${t(gr.kind)}"><b>${gr.n}</b><i style="width:${Math.round(hp * 100)}%;background:${hpColor(hp)}"></i></button>`;
+    }).join('')}</div>
       <div class="count">${sel.length}</div>
       <button class="x" data-act="clear" data-i="0" aria-label="${t('deselect')}">${SVG.x}</button></div>`;
     if (html !== this.selKey) { this.selKey = html; this.$sel.innerHTML = html; }
   }
 
-  btn(act, kind, label, opts = {}) {
-    const icon = opts.svg || `<img src="${this.iconUrl(kind)}" alt="">`;
-    const cost = opts.cost != null ? `<span class="cost"><img src="${this.resIcon}" alt="">${opts.cost}</span>` : '';
-    return `<button class="cmd${opts.off ? ' off' : ''}${opts.on ? ' on' : ''}${opts.wide ? ' wide' : ''}" data-act="${act}" data-kind="${kind || ''}" title="${opts.title || label}">${icon}<span class="nm">${label}</span>${cost}</button>`;
+  btn(act, label, svg, opts = {}) {
+    return `<button class="cmd${opts.off ? ' off' : ''}${opts.on ? ' on' : ''}${opts.wide ? ' wide' : ''}${opts.primary ? ' primary' : ''}" data-act="${act}" title="${label}">${svg}<span class="nm">${label}</span></button>`;
   }
 
+  // digit hotkeys press the cameos of the open tab
   pressCmd(i) {
-    const b = this.$cmds.children[i];
+    const b = this.$cameos.children[i];
     if (b) this.g.onCommand(b.dataset.act, b.dataset.kind, b.classList.contains('off'));
   }
 
   renderCmds() {
     const g = this.g, w = g.world;
     const p = w.players[w.viewer];
-    const F = FACTIONS[p.faction];
     const own = g.sel.filter((e) => !e.dead && e.owner === w.viewer);
     let html = '';
-    let key = g.mode + '|' + g.buildMenu + '|' + Math.floor(p.res / 5) + '|';
     if (g.mode === 'place') {
       const valid = g.place && g.renderer.ghost && g.renderer.ghost.valid;
-      key += valid;
-      html = this.btn('confirm', '', t('confirm'), { svg: SVG.ok, off: !valid, wide: true }) + this.btn('cancel', '', t('cancel'), { svg: SVG.x });
-    } else if (g.mode === 'amove') {
-      html = this.btn('cancel', '', t('cancel'), { svg: SVG.x, wide: true });
+      html = this.btn('confirm', t('confirm'), SVG.ok, { off: !valid, wide: true, primary: true }) + this.btn('cancel', t('cancel'), SVG.x);
+    } else if (g.mode === 'amove' || g.mode === 'rally') {
+      html = this.btn('cancel', t('cancel'), SVG.x, { wide: true });
     } else if (own.length && own[0].type === 'unit') {
       const workers = own.filter((u) => u.def.role === 'worker');
-      key += own.length + '|' + workers.length;
-      if (g.buildMenu && workers.length) {
-        for (const k of F.builds) {
-          const d = BUILDINGS[k];
-          const req = w.reqMet(w.viewer, k);
-          key += req ? 1 : 0;
-          html += this.btn('build', k, t(k), { cost: d.cost, off: !req || p.res < d.cost, title: `${t(k)}: ${t('d_' + k)}` });
-        }
-        html += this.btn('back', '', t('back'), { svg: SVG.back });
-      } else {
-        const fighters = own.filter((u) => u.weapon && u.def.role !== 'worker');
-        if (fighters.length) html += this.btn('amove', '', t('attackMove'), { svg: SVG.attack });
-        html += this.btn('stop', '', t('stop'), { svg: SVG.stop });
-        if (workers.length) html += this.btn('buildmenu', '', t('build'), { svg: SVG.build });
-        if (workers.length && p.faction === 'infected') html += this.btn('collect', '', t('collect'), { svg: SVG.corpse });
-      }
+      const fighters = own.filter((u) => u.weapon && u.def.role !== 'worker');
+      if (fighters.length) html += this.btn('amove', t('attackMove'), SVG.attack);
+      html += this.btn('stop', t('stop'), SVG.stop);
+      if (workers.length && p.faction === 'infected') html += this.btn('collect', t('collect'), SVG.corpse);
     } else if (own.length === 1 && own[0].type === 'building') {
       const b = own[0];
-      key += b.id + '|' + b.built;
-      if (!b.built) html = this.btn('cancelBuild', '', t('cancelBuild'), { svg: SVG.x, wide: true });
-      else if (b.def.trains) {
-        for (const k of b.def.trains) {
-          const d = UNITS[k];
-          const req = w.reqMet(w.viewer, k);
-          key += req ? 1 : 0;
-          html += this.btn('train', k, t(k), { cost: d.cost, off: !req || p.res < d.cost || b.queue.length >= 5, title: `${t(k)}: ${t('d_' + k)}` });
-        }
-        html += this.btn('rally', '', t('rally'), { svg: SVG.rally });
-      }
+      if (!b.built) html = this.btn('cancelBuild', t('cancelBuild'), SVG.x, { wide: true });
+      else if (b.def.trains) html += this.btn('rally', t('rally'), SVG.rally);
     }
-    if (key !== this.cmdKey || html !== this.cmdHtml) {
-      this.cmdKey = key;
-      if (html !== this.cmdHtml) { this.cmdHtml = html; this.$cmds.innerHTML = html; }
-    }
+    if (html !== this.cmdHtml) { this.cmdHtml = html; this.$cmds.innerHTML = html; this.$cmds.hidden = !html; }
   }
 }
