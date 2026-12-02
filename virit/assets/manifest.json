@@ -5,18 +5,15 @@
     { "key": "wpn_rifle", "uid": "3ba5491cc8cd4722b663fa594faae608", "tex": 256, "simplify": 0.2, "simplifyError": 0.02 },
     { "key": "wpn_rocket", "uid": "e8f4879419c746ec8bb8e17c2be4e37a", "tex": 256, "simplify": 0.3, "simplifyError": 0.01 },
     { "key": "wpn_flamer", "uid": "5054829f46a14bf28f70f27424327c71", "tex": 256, "simplify": 0.4, "simplifyError": 0.01 },
-
     { "key": "apc", "uid": "779d15dada5e4b0eb174a98b2ca03fd4", "tex": 1024, "keepNodes": true },
     { "key": "tank", "uid": "4c600ca470ef47cca99f504263f99c09", "tex": 1024, "keepNodes": true },
     { "key": "artillery", "uid": "57477e790a354b07bbb319588992f06d", "tex": 1024, "keepNodes": true },
-
     { "key": "hq", "uid": "e125a388de104837b77bb9a0478e6497", "tex": 1024 },
     { "key": "generator", "uid": "99c36d2a66694c1592bfbee16a1eebfb", "tex": 1024 },
     { "key": "barracks", "uid": "1671685e1dd94b6e9216ead632f08f6e", "tex": 1024 },
     { "key": "factory", "uid": "33955ebb463e4efc975b121338d36e56", "tex": 1024 },
     { "key": "purifier", "uid": "41fc8f48094f4e74ae5cf9c1e915dead", "tex": 1024 },
     { "key": "bunker", "uid": "17ddd845c3c548cfa706a65cda533284", "tex": 1024, "keepNodes": true },
-
     { "key": "scavenger", "uid": "e63d251e6b154d95b415589e67673d3d", "tex": 512 },
     { "key": "walker", "uid": "73ef58af341e46afba1da53366ed79cf", "tex": 512 },
     { "key": "leaper", "uid": "a87532a3e89947159cc1303008c06eaf", "tex": 512 },
@@ -24,22 +21,25 @@
     { "key": "bloater", "uid": "b469c9fe16f84845941bffaae9a06b00", "tex": 512 },
     { "key": "brute", "uid": "a769a92a263d47488b8fb2136c2759fb", "tex": 1024 },
     { "key": "queen", "uid": "61cf19ab28224a199ded284a98f09ce0", "tex": 1024 },
-
     { "key": "flesh_blob", "uid": "6357bbc094d54cf5ba150ef2951b3750", "tex": 1024 },
     { "key": "egg_cluster", "uid": "a630aa96daf840fcb852283ebcecb0e7", "tex": 512 },
     { "key": "egg_sack", "uid": "8383c98eff7141ee925291d9dfb8ebaa", "tex": 1024, "simplify": 0.25 },
     { "key": "pod", "uid": "cf0078ced21e419f972eacec41a9c5c5", "tex": 1024 },
-
-    { "key": "crystal", "uid": "eb83bbed188e47bf9910b08e41e2956b", "tex": 512, "simplify": 0.5, "simplifyError": 0.01 }
+    { "key": "refinery", "uid": "74a794f8ef52482e80f78c2f375edb6a", "tex": 1024 },
+    { "key": "harvester", "uid": "8ee438c24e994d9ca6c6afb5add305ca", "tex": 1024 }
   ],
   "polyhaven": {
     "textures": [
       { "key": "grass", "id": "aerial_grass_rock" },
       { "key": "dirt", "id": "dirt_aerial_02" },
-      { "key": "rock", "id": "aerial_rocks_02" },
       { "key": "concrete", "id": "concrete_floor_worn_001" },
       { "key": "burnt", "id": "burned_ground_01" },
-      { "key": "mud", "id": "brown_mud_leaves_01" }
+      { "key": "mud", "id": "brown_mud_leaves_01" },
+      { "key": "asphalt", "id": "aerial_asphalt_01" },
+      { "key": "pavement", "id": "large_floor_tiles_02" },
+      { "key": "wall_concrete", "id": "concrete_wall_008" },
+      { "key": "wall_brick", "id": "brick_4" },
+      { "key": "wall_plaster", "id": "painted_plaster_wall" }
     ],
     "hdri": { "key": "sky", "id": "kloofendal_48d_partly_cloudy_puresky" },
     "models": [

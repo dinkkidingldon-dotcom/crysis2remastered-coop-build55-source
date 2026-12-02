@@ -8,6 +8,8 @@ export const U = {
   // photographic ground layers (see terrain.js): texture arrays, splat weights and tiling
   uGCol: { value: null }, uGNrm: { value: null }, uSplat: { value: null },
   uSplatRect: { value: new THREE.Vector4(0, 0, 1, 1) }, uGScale: { value: 0.22 },
+  // green zones (R field mask, G virit left) per map tile; road paint over the splat area
+  uField: { value: null }, uMark: { value: null },
 };
 
 export function withFow(mat, key = 'fow', extraFrag = null, extraVert = null) {
@@ -27,6 +29,7 @@ export function withFow(mat, key = 'fow', extraFrag = null, extraVert = null) {
       .replace('#include <common>', `#include <common>
         uniform sampler2D uFow; uniform vec2 uMapSize; uniform float uTime;
         uniform sampler2D uWeb; uniform sampler2D uVein; uniform sampler2D uDetail; uniform sampler2D uDecal;
+        uniform sampler2D uField; uniform sampler2D uMark;
         varying vec2 vFowUv; varying vec2 vWorldXZ;
         float fowAt(vec2 uv) {
           vec2 e = min(uv, 1.0 - uv);

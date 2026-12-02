@@ -418,7 +418,9 @@ class Game {
       const r = R.radiusPx(u.x, u.y, u.radius / TILE);
       return s.x + r >= x0 && s.x - r <= x1 && s.y + r >= y0 && s.y - r <= y1;
     });
-    if (units.some((u) => u.def.role !== 'worker')) units = units.filter((u) => u.def.role !== 'worker');
+    // a box over a mixed group keeps the fighters and leaves engineers and harvesters out
+    const fighter = (u) => u.def.role !== 'worker' && u.def.role !== 'harvester';
+    if (units.some(fighter)) units = units.filter(fighter);
     if (add) units = [...new Set([...this.ownUnits(), ...units])];
     this.setSelection(units);
     this.sfx.play('click');
@@ -435,7 +437,7 @@ class Game {
   }
   selectArmy() {
     if (this.state !== 'play') return;
-    const army = this.world.units.filter((u) => !u.dead && u.owner === this.viewer && u.def.role !== 'worker');
+    const army = this.world.units.filter((u) => !u.dead && u.owner === this.viewer && u.def.role !== 'worker' && u.def.role !== 'harvester');
     this.sfx.play('click');
     if (!army.length) return;
     const same = army.length === this.sel.length && army.every((u) => this.sel.includes(u));
@@ -530,9 +532,7 @@ class Game {
     const workers = this.place.workers.filter((u) => !u.dead);
     const res = w.place(this.viewer, g.kind, g.tx, g.ty, workers);
     if (typeof res === 'string') {
-      const infected = w.players[this.viewer].faction === 'infected';
-      const msg = res === 'needs' ? t('needs') + t(BUILDINGS[g.kind].req)
-        : res === 'cantBuild' && infected && !BUILDINGS[g.kind].anywhere && g.kind !== 'root' ? t('cantBuildWeb') : t(res);
+      const msg = res === 'needs' ? t('needs') + t(BUILDINGS[g.kind].req) : t(res);
       this.hud.toast(msg, 'warn');
       this.sfx.play('error');
       return;
@@ -568,7 +568,7 @@ class Game {
   setRallyAt(x, y, target) {
     const w = this.world, b = this.ownBuilding();
     if (!b || !b.def.trains) { this.setMode('normal'); return; }
-    if (target && !(target.type === 'resource' || target.type === 'corpse' || (target.type === 'building' && target.owner === this.viewer))) target = null;
+    if (target && !(target.type === 'field' || target.type === 'corpse' || (target.type === 'building' && target.owner === this.viewer))) target = null;
     w.setRally(b, x, y, target);
     this.renderer.ping(target ? target.x : x, target ? target.y : y, PING.rally);
     this.sfx.play('ack');
@@ -597,8 +597,8 @@ class Game {
       if (e && e.type === 'building' && e.owner === v) {
         const workers = own.filter((u) => u.def.role === 'worker');
         const needsWork = !e.built || (w.players[v].faction === 'humans' && e.hp < e.maxHp);
-        const unload = e.def.dropoff && workers.some((u) => u.carry > 0 || u.carryCorpse > 0);
-        if (!(workers.length && (needsWork || unload))) { this.setSelection([e]); this.sfx.play('click'); return; }
+        const unload = (e.def.dropoff && workers.some((u) => u.carryCorpse > 0)) || (e.def.refinery && e.built && own.some((u) => u.def.role === 'harvester'));
+        if (!((workers.length && needsWork) || unload)) { this.setSelection([e]); this.sfx.play('click'); return; }
       }
       this.issue(p.x, p.y, false, e);
       return;

@@ -36,12 +36,14 @@ export const WEAPONS = {
   sporeTower: { dmg: 14, cd: 1.3, range: 6.5, kind: 'glob', speed: 9, splash: 0.3, slow: 0.35, mult: { light: 1, armored: 1, building: 0.8 }, sfx: 'spit', color: '#d27cff' },
 };
 
-// role: worker units gather and construct. organic: leaves a corpse. human: corpse can rise as a walker.
+// role: worker units construct (and, for the Weave, gather corpses); harvesters mine the green zones.
+// organic: leaves a corpse. human: corpse can rise as a walker.
 export const UNITS = {
   engineer: { faction: 'humans', role: 'worker', cost: 50, supply: 1, time: 12, hp: 60, speed: 2.6, radius: 0.3, sight: 6, armor: 'light', weapon: 'pistol', from: 'hq', organic: true, human: true },
   rifleman: { faction: 'humans', cost: 60, supply: 1, time: 14, hp: 90, speed: 2.4, radius: 0.28, sight: 7, armor: 'light', weapon: 'rifle', from: 'barracks', organic: true, human: true },
   flamer: { faction: 'humans', cost: 80, supply: 1, time: 16, hp: 110, speed: 2.3, radius: 0.3, sight: 6, armor: 'light', weapon: 'flame', from: 'barracks', organic: true, human: true },
   rocketeer: { faction: 'humans', cost: 90, supply: 1, time: 17, hp: 70, speed: 2.2, radius: 0.28, sight: 7, armor: 'light', weapon: 'rocket', from: 'barracks', organic: true, human: true },
+  harvester: { faction: 'humans', role: 'harvester', cost: 150, supply: 2, time: 20, hp: 420, speed: 1.9, radius: 0.5, sight: 5, armor: 'armored', from: 'refinery', vehicle: true, turn: 2.6, cap: 100 },
   apc: { faction: 'humans', cost: 100, supply: 2, time: 18, hp: 150, speed: 4.2, radius: 0.42, sight: 8, armor: 'light', weapon: 'mg', from: 'factory', vehicle: true, turret: true, turn: 6 },
   tank: { faction: 'humans', cost: 200, supply: 3, time: 28, hp: 380, speed: 2.0, radius: 0.52, sight: 7, armor: 'armored', weapon: 'cannon', from: 'factory', vehicle: true, turret: true, turn: 3 },
   artillery: { faction: 'humans', cost: 225, supply: 3, time: 32, hp: 150, speed: 1.7, radius: 0.52, sight: 8, armor: 'armored', weapon: 'howitzer', from: 'factory', vehicle: true, turn: 2.5 },
@@ -57,16 +59,19 @@ export const UNITS = {
 
 // role: hq | supply | barracks | factory | special | defense | eco
 export const BUILDINGS = {
-  hq: { faction: 'humans', role: 'hq', cost: 400, time: 60, hp: 1500, size: 3, sight: 7, supply: 10, trains: ['engineer'], dropoff: true },
+  hq: { faction: 'humans', role: 'hq', cost: 400, time: 60, hp: 1500, size: 3, sight: 7, supply: 10, trains: ['engineer'] },
+  // extraction plant: stands only on a green zone, comes with a harvester and takes its loads
+  refinery: { faction: 'humans', role: 'eco', cost: 300, time: 30, hp: 900, size: 3, sight: 6, field: true, refinery: true, trains: ['harvester'], freeUnit: 'harvester' },
   generator: { faction: 'humans', role: 'supply', cost: 100, time: 20, hp: 450, size: 2, sight: 5, supply: 8 },
   barracks: { faction: 'humans', role: 'barracks', cost: 150, time: 35, hp: 850, size: 3, sight: 6, trains: ['rifleman', 'flamer', 'rocketeer'] },
-  factory: { faction: 'humans', role: 'factory', cost: 200, time: 45, hp: 1100, size: 3, sight: 6, trains: ['apc', 'tank', 'artillery'], req: 'barracks' },
+  factory: { faction: 'humans', role: 'factory', cost: 200, time: 45, hp: 1100, size: 3, sight: 6, trains: ['apc', 'tank', 'artillery', 'harvester'], req: 'barracks' },
   purifier: { faction: 'humans', role: 'special', cost: 150, time: 30, hp: 500, size: 2, sight: 7, purify: 6, req: 'barracks' },
   bunker: { faction: 'humans', role: 'defense', cost: 125, time: 25, hp: 600, size: 2, sight: 8, weapon: 'bunker', req: 'barracks' },
 
   nest: { faction: 'infected', role: 'hq', cost: 350, time: 55, hp: 1400, size: 3, sight: 7, supply: 10, trains: ['scavenger'], dropoff: true, web: 7, anywhere: true },
   node: { faction: 'infected', role: 'supply', cost: 75, time: 18, hp: 320, size: 2, sight: 6, supply: 8, web: 6 },
-  root: { faction: 'infected', role: 'eco', cost: 100, time: 22, hp: 260, size: 2, sight: 4, drain: 1.4, drainR: 2.3, drainMax: 3 },
+  // root: grows only on a green zone and sucks virit out of the ground around it
+  root: { faction: 'infected', role: 'eco', cost: 100, time: 22, hp: 260, size: 2, sight: 4, field: true, drain: 5.2, drainR: 2.6 },
   incubator: { faction: 'infected', role: 'barracks', cost: 150, time: 32, hp: 800, size: 3, sight: 6, trains: ['walker', 'leaper', 'spitter', 'bloater'] },
   womb: { faction: 'infected', role: 'factory', cost: 200, time: 42, hp: 1000, size: 3, sight: 6, trains: ['brute', 'queen'], req: 'incubator' },
   sporetower: { faction: 'infected', role: 'defense', cost: 120, time: 24, hp: 520, size: 2, sight: 8, weapon: 'sporeTower', req: 'incubator' },
@@ -74,12 +79,12 @@ export const BUILDINGS = {
 
 export const FACTIONS = {
   humans: {
-    hq: 'hq', worker: 'engineer', startWorkers: 4,
-    builds: ['generator', 'barracks', 'factory', 'bunker', 'purifier', 'hq'],
+    hq: 'hq', worker: 'engineer', startWorkers: 3, startRes: 500,
+    builds: ['refinery', 'generator', 'barracks', 'factory', 'bunker', 'purifier', 'hq'],
     resource: 'virit',
   },
   infected: {
-    hq: 'nest', worker: 'scavenger', startWorkers: 3, startExtra: 'root',
+    hq: 'nest', worker: 'scavenger', startWorkers: 3, startExtra: 'root', startRes: 200,
     builds: ['node', 'root', 'incubator', 'womb', 'sporetower', 'nest'],
     resource: 'biomass',
   },
@@ -87,8 +92,11 @@ export const FACTIONS = {
 
 export const ECON = {
   startRes: 150,
-  carry: 8, // virit per engineer trip
-  mineTime: 2.5,
+  fieldMax: 150,     // virit per green-zone tile (rich zones hold more)
+  fieldRegrow: 0.12, // per tile per second, up to its maximum
+  harvestRate: 22,   // virit per second a harvester scoops up
+  unloadRate: 60,    // virit per second at the plant
+  minTile: 12,       // tiles poorer than this are not worth a trip
   corpseHuman: 25, // biomass for a human corpse delivered to a nest
   corpseOther: 15,
   corpseLife: 45,

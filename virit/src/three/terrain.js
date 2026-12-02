@@ -1,17 +1,19 @@
-// Terrain: height field from the game map (mountains on rock, basins under water, a ring of
-// mountains around the playable area), a painted ground texture, water and scattered props.
+// Terrain: a levelled city. The ground under the playable map is painted from the game map
+// (asphalt streets, paved sidewalks, dirt lots, cleared base squares, green parks where virit
+// grows); the street grid runs on past the edge of the map so the city has no border.
 import * as THREE from 'three';
-import { T } from '../map.js';
+import { T, streetPlan, borderStructures } from '../map.js';
 import { mulberry32, makeNoise, smoothstep, clamp } from '../rng.js';
 
 export const BORDER = 9;      // tiles of scenery around the playable map
 const RES = 2;                // height samples per tile
 const PX = 8;                 // ground texture pixels per tile
+const MPX = 16;               // road-marking texture pixels per tile
 
 const hex = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
 const PAL = {
-  grass: hex('#5a7238'), lush: hex('#41692c'), dirt: hex('#7d6b4d'), dry: hex('#958562'), sand: hex('#b4a37a'),
-  rock: hex('#7a756b'), rockDark: hex('#56514a'), seabed: hex('#4f5640'), corrupt: hex('#3b2442'), scorched: hex('#4a4038'),
+  grass: hex('#4f6e2e'), lush: hex('#3f6a28'), dirt: hex('#6f604a'), asphalt: hex('#3b3b3e'), pave: hex('#77746d'),
+  base: hex('#7a6c55'), scorched: hex('#3c3530'),
 };
 const mix3 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 
@@ -30,6 +32,9 @@ function blur(src, w, h, passes) {
   return a;
 }
 
+// ground classes over the extended area
+const G = { ROAD: 1, PAVE: 2, LOT: 3, BASE: 4, PARK: 5, BUILDING: 6 };
+
 export class Terrain {
   constructor(world) {
     const map = world.map;
@@ -39,28 +44,44 @@ export class Terrain {
     this.fbm = fbm;
     const W = map.w + BORDER * 2, H = map.h + BORDER * 2;
     this.W = W; this.H = H;
-    // tile fields over the extended area
-    const rock = new Float32Array(W * H), water = new Float32Array(W * H), base = new Float32Array(W * H), corrupt = new Float32Array(W * H);
+    const plan = streetPlan(map.w);
+    this.plan = plan;
+    // scenery buildings past the edge, and a footprint mask of every building
+    this.outer = borderStructures(map, BORDER);
+    const kind = new Uint8Array(W * H);
+    const base = new Float32Array(W * H), water = new Float32Array(W * H), green = new Float32Array(W * H);
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const i = y * W + x, mx = x - BORDER, my = y - BORDER;
+      const street = plan.at(mx) || plan.at(my);
       if (map.inside(mx, my)) {
         const j = my * map.w + mx;
         const t = map.terrain[j];
-        rock[i] = t === T.ROCK ? 1 : 0;
-        water[i] = t === T.WATER ? 1 : 0;
         base[i] = map.height[j];
+        water[i] = t === T.WATER ? 1 : 0;
+        if (map.fieldId[j] >= 0) { kind[i] = G.PARK; green[i] = 1; }
+        else if (t === T.ROAD) kind[i] = G.ROAD;
+        else if (t === T.PAVE) kind[i] = G.PAVE;
+        else if (t === T.BUILDING) kind[i] = G.BUILDING;
+        else if (t === T.LOT) kind[i] = G.LOT;
+        else kind[i] = street ? G.ROAD : G.BASE;
+        if (t === T.GROUND && map.fieldId[j] < 0) kind[i] = G.BASE;
       } else {
-        const out = Math.max(-mx, -my, mx - map.w + 1, my - map.h + 1);
-        rock[i] = out > 1 ? 1 : 0.6;
-        base[i] = 0.6;
+        base[i] = 0.5;
+        kind[i] = street ? G.ROAD : G.PAVE;
       }
     }
-    for (const r of world.resources) corrupt[(r.ty + BORDER) * W + r.tx + BORDER] = 1;
-    blur(rock, W, H, 2);
+    for (const s of [...map.structures, ...this.outer]) {
+      for (let y = s.y0; y <= s.y1; y++) for (let x = s.x0; x <= s.x1; x++) {
+        const gx = x + BORDER, gy = y + BORDER;
+        if (gx >= 0 && gy >= 0 && gx < W && gy < H) kind[gy * W + gx] = G.BUILDING;
+      }
+    }
+    this.kind = kind;
+    this.hasWater = water.some((v) => v > 0);
     blur(water, W, H, 2);
     blur(base, W, H, 1);
-    blur(corrupt, W, H, 3);
-    this.fields = { rock, water, base, corrupt };
+    blur(green, W, H, 1);
+    this.fields = { water, base, green };
 
     // height samples (corners of a RES-per-tile grid)
     const GW = W * RES + 1, GH = H * RES + 1;
@@ -75,18 +96,19 @@ export class Terrain {
     this.sample = sample;
     for (let gy = 0; gy < GH; gy++) for (let gx = 0; gx < GW; gx++) {
       const fx = gx / RES, fy = gy / RES;
-      const r = smoothstep(0.25, 0.75, sample(rock, fx, fy));
-      const wtr = smoothstep(0.2, 0.7, sample(water, fx, fy));
-      const n = fbm(fx * 0.18, fy * 0.18, 4);
       let h = (sample(base, fx, fy) - 0.5) * 0.5;
-      h += r * (1.3 + n * 2.6);
-      h -= wtr * 0.95;
-      h += (fbm(fx * 0.9 + 40, fy * 0.9, 2) - 0.5) * 0.08;
+      h -= smoothstep(0.2, 0.7, sample(water, fx, fy)) * 0.95;
+      h += (fbm(fx * 0.9 + 40, fy * 0.9, 2) - 0.5) * 0.03;
       hgt[gy * GW + gx] = h;
     }
     this.hgt = hgt;
     this.buildMesh();
-    this.buildTexture(world);
+    this.buildTexture();
+  }
+
+  kindAt(X, Z) {
+    const x = Math.floor(X) + BORDER, y = Math.floor(Z) + BORDER;
+    return x < 0 || y < 0 || x >= this.W || y >= this.H ? G.PAVE : this.kind[y * this.W + x];
   }
 
   // height at world coordinates in tiles (playable area origin at 0,0)
@@ -108,34 +130,51 @@ export class Terrain {
     this.geo = geo;
   }
 
-  buildTexture(world) {
-    const { W, H, fields, fbm } = this;
+  // ground mix at a point: [dirt, asphalt, pavement, burnt]; grass fills the rest
+  mixAt(fx, fy) {
+    const X = fx - BORDER, Z = fy - BORDER;
+    const k = this.kindAt(X, Z), fbm = this.fbm;
+    const n1 = fbm(fx * 0.12, fy * 0.12, 4), n2 = fbm(fx * 0.5 + 9, fy * 0.5, 3), n3 = fbm(fx * 1.7 + 3, fy * 1.7 + 5, 2);
+    let d = 0, a = 0, p = 0, b = 0;
+    if (k === G.ROAD) { a = 1; d = smoothstep(0.66, 0.8, n3) * 0.5; }
+    else if (k === G.PAVE || k === G.BUILDING) { p = 1; d = smoothstep(0.68, 0.82, n3) * 0.6; }
+    else if (k === G.LOT) { d = 0.55 + 0.4 * smoothstep(0.35, 0.6, n2); p = smoothstep(0.62, 0.75, n3) * 0.4; }
+    else if (k === G.BASE) {
+      // cleared ground: old paving and asphalt broken up by dirt
+      const street = this.plan.at(Math.floor(X)) || this.plan.at(Math.floor(Z));
+      d = 0.25 + 0.55 * smoothstep(0.45, 0.7, n2);
+      if (street) a = 1 - d; else p = 1 - d;
+    } else {
+      // park: grass with worn dirt paths near its edge
+      d = smoothstep(0.9, 0.35, this.sample(this.fields.green, fx, fy)) * 0.55 + smoothstep(0.62, 0.78, n2) * 0.25;
+    }
+    // shell craters and burnt patches all over the city
+    const war = smoothstep(0.7, 0.82, fbm(fx * 0.31 + 17, fy * 0.31 + 4, 3));
+    b = war * (k === G.PARK ? 0.4 : 0.75);
+    const s = d + a + p;
+    if (s > 1) { d /= s; a /= s; p /= s; }
+    const keep = 1 - b;
+    return [d * keep, a * keep, p * keep, b];
+  }
+
+  // flat colours for the low-quality ground and the minimap
+  buildTexture() {
+    const { W, H } = this;
     const tw = W * PX, th = H * PX;
     const canvas = document.createElement('canvas');
     canvas.width = tw; canvas.height = th;
     const ctx = canvas.getContext('2d');
     const img = ctx.createImageData(tw, th);
     const d = img.data;
-    // colours on a coarse grid (4 per tile), then interpolated per pixel with grain
     const CR = 4, CW = W * CR + 1, CH = H * CR + 1;
     const grid = new Float32Array(CW * CH * 3);
     for (let cy = 0; cy < CH; cy++) for (let cx = 0; cx < CW; cx++) {
       const fx = cx / CR, fy = cy / CR;
-      const X = fx - BORDER, Z = fy - BORDER;
-      const h = this.heightAt(X, Z);
-      const hx = this.heightAt(X + 0.25, Z) - this.heightAt(X - 0.25, Z);
-      const hz = this.heightAt(X, Z + 0.25) - this.heightAt(X, Z - 0.25);
-      const slope = Math.hypot(hx, hz) * 2;
-      const n1 = fbm(fx * 0.12, fy * 0.12, 4), n2 = fbm(fx * 0.5 + 9, fy * 0.5, 3);
-      let c = mix3(PAL.dirt, PAL.grass, smoothstep(0.38, 0.62, n1));
-      c = mix3(c, PAL.lush, smoothstep(0.62, 0.8, n1) * 0.8);
-      c = mix3(c, PAL.dry, smoothstep(0.55, 0.75, n2) * 0.35);
-      const wtr = this.sample(fields.water, fx, fy);
-      c = mix3(c, PAL.sand, smoothstep(0.05, 0.35, wtr));
-      c = mix3(c, PAL.seabed, smoothstep(0.55, 0.9, wtr));
-      const rk = smoothstep(0.35, 1.2, slope) + smoothstep(0.9, 1.6, h) * 0.6;
-      c = mix3(c, mix3(PAL.rock, PAL.rockDark, n2), clamp(rk, 0, 1));
-      c = mix3(c, PAL.corrupt, smoothstep(0.08, 0.4, this.sample(fields.corrupt, fx, fy)) * 0.75);
+      const [dd, aa, pp, bb] = this.mixAt(fx, fy);
+      const gg = Math.max(0, 1 - dd - aa - pp - bb);
+      const n = this.fbm(fx * 0.4, fy * 0.4, 2);
+      const g = mix3(PAL.grass, PAL.lush, n);
+      const c = [0, 1, 2].map((k) => g[k] * gg + PAL.dirt[k] * dd + PAL.asphalt[k] * aa + PAL.pave[k] * pp + PAL.scorched[k] * bb);
       const i = (cy * CW + cx) * 3;
       grid[i] = c[0]; grid[i + 1] = c[1]; grid[i + 2] = c[2];
     }
@@ -145,7 +184,7 @@ export class Terrain {
       for (let px = 0; px < tw; px++) {
         const gx = (px + 0.5) / PX * CR, x0 = Math.min(CW - 2, Math.floor(gx)), ax = gx - x0;
         const i00 = (y0 * CW + x0) * 3, i10 = i00 + 3, i01 = i00 + CW * 3, i11 = i01 + 3;
-        const g = 0.9 + rand() * 0.2;
+        const g = 0.92 + rand() * 0.16;
         const o = (py * tw + px) * 4;
         for (let k = 0; k < 3; k++) {
           const v = grid[i00 + k] * (1 - ax) * (1 - ay) + grid[i10 + k] * ax * (1 - ay) + grid[i01 + k] * (1 - ax) * ay + grid[i11 + k] * ax * ay;
@@ -155,41 +194,25 @@ export class Terrain {
       }
     }
     ctx.putImageData(img, 0, 0);
-    // small dark speckles: stones and dry patches
-    for (let i = 0; i < W * H * 1.5; i++) {
-      const x = rand() * tw, y = rand() * th;
-      ctx.fillStyle = `rgba(30,26,20,${0.1 + rand() * 0.15})`;
-      ctx.beginPath(); ctx.arc(x, y, 0.6 + rand() * 1.4, 0, Math.PI * 2); ctx.fill();
-    }
+    // building footprints read as dark roofs on the minimap
+    ctx.fillStyle = 'rgba(40,38,36,0.55)';
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (this.kind[y * W + x] === G.BUILDING) ctx.fillRect(x * PX, y * PX, PX, PX);
     this.canvas = canvas;
     this.texture = new THREE.CanvasTexture(canvas);
     this.texture.colorSpace = THREE.SRGBColorSpace;
     this.texture.anisotropy = 4;
-    // texture coordinates: the plane UVs already span the extended area (v flipped by PlaneGeometry)
   }
 
   // Weights of the photographic ground layers, CR samples per tile over the extended area:
-  // R dirt, G rock, B mud (shores), A burnt (virit-poisoned ground). Grass fills the rest.
+  // R dirt, G asphalt, B pavement, A burnt. Grass fills the rest.
   buildSplat() {
-    const { W, H, fields, fbm } = this;
+    const { W, H } = this;
     const CR = 4, w = W * CR, h = H * CR;
     const data = new Uint8Array(w * h * 4);
     for (let cy = 0; cy < h; cy++) for (let cx = 0; cx < w; cx++) {
-      const fx = (cx + 0.5) / CR, fy = (cy + 0.5) / CR;
-      const X = fx - BORDER, Z = fy - BORDER;
-      const hh = this.heightAt(X, Z);
-      const hx = this.heightAt(X + 0.25, Z) - this.heightAt(X - 0.25, Z);
-      const hz = this.heightAt(X, Z + 0.25) - this.heightAt(X, Z - 0.25);
-      const slope = Math.hypot(hx, hz) * 2;
-      const n1 = fbm(fx * 0.12, fy * 0.12, 4), n2 = fbm(fx * 0.5 + 9, fy * 0.5, 3);
-      const wtr = this.sample(fields.water, fx, fy);
-      const rock = clamp(smoothstep(0.3, 1.0, slope) + smoothstep(0.8, 1.5, hh) * 0.7, 0, 1);
-      const mud = smoothstep(0.04, 0.3, wtr) * (1 - rock);
-      const burnt = smoothstep(0.08, 0.4, this.sample(fields.corrupt, fx, fy)) * 0.9 * (1 - rock);
-      let dirt = clamp(smoothstep(0.56, 0.34, n1) * 0.85 + smoothstep(0.6, 0.8, n2) * 0.45, 0, 1);
-      dirt *= (1 - rock) * (1 - mud) * (1 - burnt);
+      const m = this.mixAt((cx + 0.5) / CR, (cy + 0.5) / CR);
       const o = (cy * w + cx) * 4;
-      data[o] = dirt * 255; data[o + 1] = rock * 255; data[o + 2] = mud * 255; data[o + 3] = burnt * 255;
+      data[o] = m[0] * 255; data[o + 1] = m[1] * 255; data[o + 2] = m[2] * 255; data[o + 3] = m[3] * 255;
     }
     const t = new THREE.DataTexture(data, w, h, THREE.RGBAFormat, THREE.UnsignedByteType);
     t.magFilter = THREE.LinearFilter;
@@ -199,33 +222,119 @@ export class Terrain {
     return t;
   }
 
-  // props: boulders and crags on rock, trees on the slopes, ruins and wrecks out of the way
+  // Road paint over the extended area: lane lines, the centre line, kerb lines and zebra
+  // crossings in front of every junction, worn away in patches. RGB paint colour, A coverage.
+  buildMarkings() {
+    const { W, H, plan } = this;
+    const c = document.createElement('canvas');
+    c.width = W * MPX; c.height = H * MPX;
+    const ctx = c.getContext('2d');
+    const P = (t) => (t + BORDER) * MPX;
+    const lo = -BORDER, hi = this.map.w + BORDER;
+    const white = 'rgba(232,232,226,1)', yellow = 'rgba(226,186,70,1)';
+    // a street along X at centre line z (or along Z when vertical)
+    const lineAlong = (vert, at, offs, color, width, dash) => {
+      ctx.strokeStyle = color; ctx.lineWidth = width * MPX;
+      ctx.setLineDash(dash ? dash.map((v) => v * MPX) : []);
+      ctx.beginPath();
+      if (vert) { ctx.moveTo(P(at + offs), P(lo)); ctx.lineTo(P(at + offs), P(hi)); }
+      else { ctx.moveTo(P(lo), P(at + offs)); ctx.lineTo(P(hi), P(at + offs)); }
+      ctx.stroke();
+    };
+    const lines = plan.lines(lo, hi);
+    for (const vert of [false, true]) for (const L of lines) {
+      if (L.wide) {
+        lineAlong(vert, L.at, -0.06, yellow, 0.06, null);
+        lineAlong(vert, L.at, 0.06, yellow, 0.06, null);
+        lineAlong(vert, L.at, -1, white, 0.06, [0.6, 0.6]);
+        lineAlong(vert, L.at, 1, white, 0.06, [0.6, 0.6]);
+        lineAlong(vert, L.at, -1.85, white, 0.08, null);
+        lineAlong(vert, L.at, 1.85, white, 0.08, null);
+      } else {
+        lineAlong(vert, L.at, 0, white, 0.06, [0.7, 0.5]);
+        lineAlong(vert, L.at, -0.88, white, 0.06, null);
+        lineAlong(vert, L.at, 0.88, white, 0.06, null);
+      }
+    }
+    ctx.setLineDash([]);
+    // junctions: no lane paint inside, zebra crossings on every approach
+    for (const A of lines) for (const B of lines) {
+      const ha = A.wide ? 2 : 1, hb = B.wide ? 2 : 1;
+      ctx.clearRect(P(A.at - ha), P(B.at - hb - 0.8), ha * 2 * MPX, (hb * 2 + 1.6) * MPX);
+      ctx.clearRect(P(A.at - ha - 0.8), P(B.at - hb), (ha * 2 + 1.6) * MPX, hb * 2 * MPX);
+    }
+    ctx.fillStyle = white;
+    const stripe = (x0, z0, x1, z1, alongX) => {
+      const len = alongX ? x1 - x0 : z1 - z0;
+      for (let s = 0.1; s < len - 0.08; s += 0.24) {
+        if (alongX) ctx.fillRect(P(x0 + s), P(z0), 0.13 * MPX, (z1 - z0) * MPX);
+        else ctx.fillRect(P(x0), P(z0 + s), (x1 - x0) * MPX, 0.13 * MPX);
+      }
+    };
+    for (const A of lines) for (const B of lines) {
+      // A runs along Z at x = A.at, B along X at z = B.at; crossings only where an avenue meets
+      if (!A.wide && !B.wide) continue;
+      const ha = A.wide ? 2 : 1, hb = B.wide ? 2 : 1;
+      stripe(A.at - ha, B.at - hb - 0.7, A.at + ha, B.at - hb - 0.15, true);
+      stripe(A.at - ha, B.at + hb + 0.15, A.at + ha, B.at + hb + 0.7, true);
+      stripe(A.at - ha - 0.7, B.at - hb, A.at - ha - 0.15, B.at + hb, false);
+      stripe(A.at + ha + 0.15, B.at - hb, A.at + ha + 0.7, B.at + hb, false);
+    }
+    // paint only on asphalt
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (this.kind[y * W + x] !== G.ROAD) ctx.clearRect(x * MPX, y * MPX, MPX, MPX);
+    // wear
+    const img = ctx.getImageData(0, 0, c.width, c.height), d = img.data;
+    for (let py = 0; py < c.height; py++) for (let px = 0; px < c.width; px++) {
+      const o = (py * c.width + px) * 4;
+      if (!d[o + 3]) continue;
+      const fx = px / MPX, fy = py / MPX;
+      const wear = smoothstep(0.42, 0.68, this.fbm(fx * 0.9 + 11, fy * 0.9 + 7, 3)) * smoothstep(0.3, 0.6, this.fbm(fx * 4.1, fy * 4.1, 2));
+      d[o + 3] = d[o + 3] * clamp(0.85 - wear, 0, 1);
+    }
+    ctx.putImageData(img, 0, 0);
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 4;
+    this.markings = t;
+    return t;
+  }
+
+  // props: wrecked cars on the streets, barriers and junk on sidewalks and lots, dead street
+  // trees, shrubs in the parks
   scatter(world, starts) {
     const map = this.map, rand = mulberry32((map.seed || 7) ^ 0xbeef);
     const items = { boulder: [], crag: [], pine: [], deadtree: [], bush: [], ruin: [], carwreck: [] };
     const nearStart = (x, y, r) => starts.some((s) => Math.hypot(s.x - x, s.y - y) < r);
-    const { W, H, fields } = this;
+    const { W, H, kind, plan } = this;
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const mx = x - BORDER, my = y - BORDER;
       const inside = map.inside(mx, my);
-      const blocked = !inside || (map.block[my * map.w + mx] & 1);
-      const X = mx + 0.5 + (rand() - 0.5) * 0.6, Z = my + 0.5 + (rand() - 0.5) * 0.6;
+      const k = kind[y * W + x];
+      if (k === G.BUILDING) continue;
+      if (inside && nearStart(mx, my, 7)) continue;
+      const X = mx + 0.5 + (rand() - 0.5) * 0.5, Z = my + 0.5 + (rand() - 0.5) * 0.5;
       const h = this.heightAt(X, Z);
-      const rk = fields.rock[y * W + x], cor = fields.corrupt[y * W + x];
-      const wet = fields.water[y * W + x];
-      if (blocked && wet < 0.3) {
-        const r = rand();
-        if (r < 0.22) items.crag.push([X, h - 0.1, Z, rand() * 6.28, 0.8 + rand() * 1.1]);
-        else if (r < 0.42) items.boulder.push([X, h - 0.05, Z, rand() * 6.28, 0.6 + rand() * 0.9]);
-        else if (r < 0.6 && h < 2.6) items[cor > 0.05 ? 'deadtree' : 'pine'].push([X, h - 0.05, Z, rand() * 6.28, 0.8 + rand() * 0.6]);
-        if (!inside && rand() < 0.04) items.ruin.push([X, h - 0.1, Z, rand() * 6.28, 0.9 + rand() * 0.5]);
-      } else if (inside && !blocked && wet < 0.2) {
-        if (nearStart(mx, my, 7)) continue;
-        const r = rand();
-        if (rk > 0.12 && r < 0.18) items[cor > 0.05 ? 'deadtree' : 'pine'].push([X, h - 0.05, Z, rand() * 6.28, 0.6 + rand() * 0.4]);
-        else if (r < 0.035) items.bush.push([X, h, Z, rand() * 6.28, 0.7 + rand() * 0.8]);
-        else if (r < 0.042 && cor < 0.05) items.boulder.push([X, h - 0.05, Z, rand() * 6.28, 0.25 + rand() * 0.2]);
-        else if (r < 0.045 && !nearStart(mx, my, 12)) items.carwreck.push([X, h, Z, rand() * 6.28, 0.9 + rand() * 0.2]);
+      const r = rand();
+      if (k === G.ROAD) {
+        // cars stand in a lane, along the street
+        const vx = plan.at(mx), vz = plan.at(my);
+        if (vx && vz) continue; // junction
+        if (r < (inside ? 0.022 : 0.06) && !(inside && nearStart(mx, my, 12))) {
+          const ang = (vx ? Math.PI / 2 : 0) + (rand() < 0.5 ? Math.PI : 0) + (rand() - 0.5) * 0.5;
+          items.carwreck.push([vx ? mx + 0.5 : X, h, vx ? Z : my + 0.5, ang, 0.85 + rand() * 0.2]);
+        } else if (r < 0.03) items.ruin.push([X, h, Z, rand() * 6.28, 0.7 + rand() * 0.4]);
+      } else if (k === G.PAVE) {
+        // street trees stand on the kerb side of the sidewalk
+        const kerb = [[1, 0], [-1, 0], [0, 1], [0, -1]].find(([dx, dy]) => this.kindAt(mx + dx, my + dy) === G.ROAD);
+        if (kerb && r < 0.06) items.ruin.push([mx + 0.5 + kerb[0] * 0.3, h, my + 0.5 + kerb[1] * 0.3, rand() * 6.28, 0.7 + rand() * 0.4]);
+        else if (r < 0.075) items.boulder.push([X, h - 0.05, Z, rand() * 6.28, 0.18 + rand() * 0.15]);
+      } else if (k === G.LOT || k === G.BASE) {
+        if (r < 0.04) items.ruin.push([X, h, Z, rand() * 6.28, 0.7 + rand() * 0.4]);
+        else if (r < 0.065) items.boulder.push([X, h - 0.05, Z, rand() * 6.28, 0.2 + rand() * 0.2]);
+        else if (r < 0.08 && k === G.LOT) items.bush.push([X, h, Z, rand() * 6.28, 0.4 + rand() * 0.4]);
+      } else if (k === G.PARK) {
+        if (r < 0.03) items.bush.push([X, h, Z, rand() * 6.28, 0.45 + rand() * 0.45]);
+        else if (r < 0.04) items.deadtree.push([X, h - 0.05, Z, rand() * 6.28, 0.6 + rand() * 0.4]);
       }
     }
     return items;
@@ -271,24 +380,33 @@ export function veinTexture(size = 256) {
   ctx.fillRect(0, 0, size, size);
   const rand = mulberry32(5);
   ctx.lineCap = 'round';
-  const seg = (x, y, nx, ny, w, v) => {
-    for (const ox of [-size, 0, size]) for (const oy of [-size, 0, size]) {
-      ctx.strokeStyle = `rgb(${v},0,0)`;
-      ctx.lineWidth = w;
-      ctx.beginPath(); ctx.moveTo(x + ox, y + oy); ctx.lineTo(nx + ox, ny + oy); ctx.stroke();
-    }
-  };
-  const draw = (x, y, a, w, len, depth) => {
+  ctx.lineJoin = 'round';
+  // grow the vein network first, then stroke every halo before any core so joints stay smooth
+  const paths = [];
+  const grow = (x, y, a, w, len, depth) => {
+    const pts = [[x, y]];
     for (let i = 0; i < len; i++) {
-      const nx = x + Math.cos(a) * 5, ny = y + Math.sin(a) * 5;
-      seg(x, y, nx, ny, w + 2.5, 70);
-      seg(x, y, nx, ny, w, 255);
-      x = nx; y = ny; a += (rand() - 0.5) * 0.6;
-      if (depth < 2 && rand() < 0.08) draw(x, y, a + (rand() < 0.5 ? 0.8 : -0.8), w * 0.6, len * 0.5, depth + 1);
-      w *= 0.99;
+      x += Math.cos(a) * 5; y += Math.sin(a) * 5;
+      pts.push([x, y]);
+      a += (rand() - 0.5) * 0.6;
+      if (depth < 2 && rand() < 0.08) grow(x, y, a + (rand() < 0.5 ? 0.8 : -0.8), w * 0.6, len * 0.5, depth + 1);
+    }
+    paths.push({ pts, w });
+  };
+  for (let i = 0; i < 4; i++) grow(rand() * size, rand() * size, rand() * 6.28, 2.2, 46, 0);
+  const stroke = (extra, v) => {
+    ctx.strokeStyle = `rgb(${v},0,0)`;
+    for (const { pts, w } of paths) {
+      ctx.lineWidth = w + extra;
+      for (const ox of [-size, 0, size]) for (const oy of [-size, 0, size]) {
+        ctx.beginPath();
+        pts.forEach(([x, y], i) => (i ? ctx.lineTo(x + ox, y + oy) : ctx.moveTo(x + ox, y + oy)));
+        ctx.stroke();
+      }
     }
   };
-  for (let i = 0; i < 4; i++) draw(rand() * size, rand() * size, rand() * 6.28, 2.2, 46, 0);
+  stroke(2.5, 70);
+  stroke(0, 255);
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.colorSpace = THREE.NoColorSpace;

@@ -1,6 +1,6 @@
 // Game simulation. No DOM access here, so it also runs headless in Node for AI-vs-AI tests.
 import { TILE, UNITS, BUILDINGS, WEAPONS, FACTIONS, ECON, MAX_SUPPLY, SLOT_COLORS, DIFFICULTY } from './config.js';
-import { generateMap, BLOCK_BUILDING, BLOCK_RESOURCE } from './map.js';
+import { generateMap, BLOCK_BUILDING } from './map.js';
 import { PathFinder } from './path.js';
 import { mulberry32 } from './rng.js';
 
@@ -39,7 +39,7 @@ export class Unit {
     this.target = null; this.chased = false;
     this.cd = world.rand() * 0.4;
     this.scanT = world.rand() * 0.3;
-    this.carry = 0; this.carryCorpse = 0;
+    this.carry = 0; this.carryCorpse = 0; this.idleT = 0;
     this.progT = 0; this.lastX = x; this.lastY = y; this.stuckN = 0;
     this.slowT = 0; this.panicT = 0; this.leapCd = 0; this.leapT = 0; this.cloudCd = 8;
     this.home = { x, y };
@@ -73,27 +73,11 @@ export class Building {
     this.turret = Math.PI / 2;
     this.cd = 0; this.scanT = 0; this.target = null;
     this.webR = 0;
-    this.nodes = [];
     this.drainT = 1;
     this.seen = false;
     this.blocked = false;
     this.lastHit = -99;
     this.anim = world.rand() * 10;
-    this.dead = false;
-  }
-}
-
-export class Resource {
-  constructor(world, tx, ty, amount) {
-    this.id = world.nextId++;
-    this.type = 'resource';
-    this.tx = tx; this.ty = ty;
-    this.x = (tx + 0.5) * TILE; this.y = (ty + 0.5) * TILE;
-    this.amount = amount; this.max = amount;
-    this.radius = TILE * 0.45;
-    this.root = null;
-    this.seed = world.rand();
-    this.owner = -1;
     this.dead = false;
   }
 }
@@ -127,7 +111,6 @@ export class World {
     this.nextId = 1;
     this.units = [];
     this.buildings = [];
-    this.resources = [];
     this.corpses = [];
     this.projectiles = [];
     this.clouds = [];
@@ -140,6 +123,17 @@ export class World {
     this.ch = Math.ceil(map.pxH / this.cellSize);
     this.cells = Array.from({ length: this.cw * this.ch }, () => []);
     const n = map.w * map.h;
+    // green zones: virit left in each tile, its cap, and a version the renderer watches
+    this.fieldAmt = new Float32Array(n);
+    this.fieldMax = new Float32Array(n);
+    for (const f of fields) {
+      f.total = 0; f.max = 0;
+      for (const i of f.tiles) { this.fieldMax[i] = this.fieldAmt[i] = ECON.fieldMax * f.rich; f.total += this.fieldMax[i]; }
+      f.max = f.total;
+    }
+    this.fieldVersion = 0;
+    this.fieldT = 1;
+    this.fieldDirty = false;
     this.web = new Float32Array(n);
     this.webOwner = new Int8Array(n).fill(-1);
     this.purified = new Uint8Array(n);
@@ -164,7 +158,7 @@ export class World {
         faction: p.faction,
         colorIdx,
         color: SLOT_COLORS[colorIdx],
-        res: ECON.startRes,
+        res: FACTIONS[p.faction].startRes ?? ECON.startRes,
         supplyUsed: 0,
         supplyCap: 0,
         alive: true,
@@ -177,7 +171,6 @@ export class World {
       };
     });
 
-    for (const f of fields) for (const nd of f.nodes) this.addResource(nd.x, nd.y, nd.amount);
     const hqs = this.players.map((p) => {
       const F = FACTIONS[p.faction];
       const b = this.addBuilding(F.hq, p.id, p.start.x - 1, p.start.y - 1, true, true);
@@ -195,22 +188,6 @@ export class World {
   }
 
   // ---------- creation ----------
-  addResource(tx, ty, amount) {
-    const r = new Resource(this, tx, ty, amount);
-    this.map.setBlock(tx, ty, BLOCK_RESOURCE, true, r);
-    this.resources.push(r);
-    return r;
-  }
-
-  removeResource(r) {
-    if (r.dead) return;
-    r.dead = true;
-    r.amount = 0;
-    this.map.setBlock(r.tx, r.ty, BLOCK_RESOURCE, false, r);
-    if (r.root) r.root.nodes = r.root.nodes.filter((n) => n !== r);
-    this.emit('depleted', { x: r.x, y: r.y });
-  }
-
   addUnit(kind, owner, x, y) {
     const u = new Unit(this, kind, owner, x, y);
     this.units.push(u);
@@ -238,11 +215,10 @@ export class World {
     for (let k = 0; k < F.startWorkers; k++) {
       const f = map.nearestFree(p.start.x + dx * 3 + (k % 2) * dx, p.start.y + dy * 3 + (k >> 1) * dy, p.start.x, p.start.y, 6);
       if (!f) continue;
-      const u = this.addUnit(F.worker, p.id, (f.x + 0.5) * TILE + (k - 1.5) * 4, (f.y + 0.5) * TILE);
-      if (p.faction === 'humans') this.autoHarvest(u, hq.x, hq.y);
+      this.addUnit(F.worker, p.id, (f.x + 0.5) * TILE + (k - 1.5) * 4, (f.y + 0.5) * TILE);
     }
     if (F.startExtra === 'root') {
-      const spot = this.findRootSpot(p.id, hq.x, hq.y, 9);
+      const spot = this.findRootSpot(p.id, hq.x, hq.y, 12);
       if (spot) this.addBuilding('root', p.id, spot.tx, spot.ty, true, true);
     }
   }
@@ -250,42 +226,94 @@ export class World {
   onBuilt(b, silent) {
     b.built = true;
     b.progress = 1;
-    if (b.def.drain) this.attachRoot(b);
     if (!silent) {
       this.emit('built', { owner: b.owner, kind: b.kind, x: b.x, y: b.y });
     }
+    // an extraction plant rolls out its first harvester
+    if (b.def.freeUnit) this.spawnFrom(b, b.def.freeUnit);
   }
 
-  attachRoot(b) {
-    if (b.nodes.length >= b.def.drainMax) return;
-    const r = b.def.drainR * TILE;
-    const cand = this.resources
-      .filter((n) => !n.dead && !n.root && dist(n.x, n.y, b.x, b.y) <= r)
-      .sort((a, c) => dist(a.x, a.y, b.x, b.y) - dist(c.x, c.y, b.x, b.y));
-    for (const n of cand) {
-      if (b.nodes.length >= b.def.drainMax) break;
-      n.root = b;
-      b.nodes.push(n);
+  // ---------- green zones ----------
+  fieldAt(x, y) {
+    const i = this.tileIdx(x, y);
+    return this.map.fieldId[i];
+  }
+  // what a tap on a green zone selects or targets
+  fieldTarget(fid, i) {
+    const f = this.fields[fid], w = this.map.w;
+    return { type: 'field', id: fid, tile: i, x: (i % w + 0.5) * TILE, y: (Math.floor(i / w) + 0.5) * TILE, amount: f.total, max: f.max, owner: -1, radius: TILE * 0.5, dead: false };
+  }
+  // virit within r of (x, y): the sum, and the tiles that hold it
+  fieldNear(x, y, r) {
+    const w = this.map.w, out = { total: 0, tiles: [] };
+    const x0 = Math.max(0, Math.floor((x - r) / TILE)), x1 = Math.min(w - 1, Math.floor((x + r) / TILE));
+    const y0 = Math.max(0, Math.floor((y - r) / TILE)), y1 = Math.min(this.map.h - 1, Math.floor((y + r) / TILE));
+    for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
+      const i = ty * w + tx;
+      if (this.fieldAmt[i] <= 0 || dist((tx + 0.5) * TILE, (ty + 0.5) * TILE, x, y) > r) continue;
+      out.total += this.fieldAmt[i];
+      out.tiles.push(i);
     }
+    return out;
+  }
+  takeField(i, amount) {
+    const take = Math.min(amount, this.fieldAmt[i]);
+    if (take <= 0) return 0;
+    this.fieldAmt[i] -= take;
+    const f = this.fields[this.map.fieldId[i]];
+    if (f) f.total -= take;
+    this.fieldDirty = true;
+    return take;
+  }
+  // roots drink evenly from the ground around them
+  drainField(x, y, r, amount) {
+    const near = this.fieldNear(x, y, r);
+    if (near.total <= 0) return 0;
+    const k = Math.min(1, amount / near.total);
+    let got = 0;
+    for (const i of near.tiles) got += this.takeField(i, this.fieldAmt[i] * k);
+    return got;
+  }
+  regrowFields() {
+    for (const f of this.fields) {
+      for (const i of f.tiles) {
+        const a = this.fieldAmt[i], mx = this.fieldMax[i];
+        if (a >= mx) continue;
+        const g = Math.min(mx - a, ECON.fieldRegrow);
+        this.fieldAmt[i] = a + g;
+        f.total += g;
+      }
+    }
+    this.fieldVersion++;
   }
 
   findRootSpot(pid, x, y, maxTiles) {
-    const map = this.map;
     const cx = Math.floor(x / TILE), cy = Math.floor(y / TILE);
-    let best = null, bestScore = -1;
+    let best = null, bestScore = -Infinity;
     const r = BUILDINGS.root.drainR * TILE;
+    const roots = this.buildings.filter((b) => !b.dead && b.def.drain);
     for (let ty = cy - maxTiles; ty <= cy + maxTiles; ty++) {
       for (let tx = cx - maxTiles; tx <= cx + maxTiles; tx++) {
         if (!this.canPlace(pid, 'root', tx, ty)) continue;
         const px = (tx + 1) * TILE, py = (ty + 1) * TILE;
-        let count = 0;
-        for (const n of this.resources) if (!n.dead && !n.root && dist(n.x, n.y, px, py) <= r) count++;
-        if (!count) continue;
-        const score = Math.min(count, 3) * 100 - dist(px, py, x, y) / TILE;
-        if (score > bestScore) { bestScore = score; best = { tx, ty, count }; }
+        const amount = this.fieldNear(px, py, r).total;
+        if (amount < 300) continue;
+        // keep roots apart so they do not drink from the same ground
+        let crowd = 0;
+        for (const b of roots) if (dist(b.x, b.y, px, py) < r * 1.6) crowd++;
+        const score = Math.min(amount, 2500) / 25 - crowd * 120 - dist(px, py, x, y) / TILE;
+        if (score > bestScore) { bestScore = score; best = { tx, ty, amount }; }
       }
     }
-    void map;
+    return best;
+  }
+  nearestRefinery(owner, x, y) {
+    let best = null, bd = Infinity;
+    for (const b of this.buildings) {
+      if (b.dead || !b.built || b.owner !== owner || !b.def.refinery) continue;
+      const d = dist(x, y, b.x, b.y);
+      if (d < bd) { bd = d; best = b; }
+    }
     return best;
   }
 
@@ -350,15 +378,6 @@ export class World {
     return best;
   }
 
-  nearestResource(x, y, maxD = Infinity) {
-    let best = null, bd = maxD;
-    for (const r of this.resources) {
-      if (r.dead || r.root) continue;
-      const d = dist(x, y, r.x, r.y);
-      if (d < bd) { bd = d; best = r; }
-    }
-    return best;
-  }
   nearestCorpse(x, y, maxD) {
     let best = null, bd = maxD;
     for (const c of this.corpses) {
@@ -390,16 +409,18 @@ export class World {
       if (b.owner !== this.viewer && this.viewer >= 0 && !b.seen) continue;
       if (this.rectDist(b, x, y) <= slop * 0.5) return b;
     }
-    for (const r of this.resources) {
-      if (r.dead) continue;
-      if (this.viewer >= 0 && !this.explored[r.ty * this.map.w + r.tx]) continue;
-      if (dist(x, y, r.x, r.y) <= r.radius + slop) return r;
-    }
     for (const c of this.corpses) {
       if (c.dead || !this.isVisible(c)) continue;
       if (dist(x, y, c.x, c.y) <= 10 + slop) return c;
     }
-    return null;
+    return this.pickField(x, y);
+  }
+  pickField(x, y) {
+    const tx = Math.floor(x / TILE), ty = Math.floor(y / TILE);
+    if (!this.map.inside(tx, ty)) return null;
+    const i = ty * this.map.w + tx, fid = this.map.fieldId[i];
+    if (fid < 0 || (this.viewer >= 0 && !this.explored[i])) return null;
+    return this.fieldTarget(fid, i);
   }
 
   // ---------- placement ----------
@@ -412,29 +433,34 @@ export class World {
     const d = BUILDINGS[kind];
     const p = this.players[pid];
     if (!d || d.faction !== p.faction) return false;
+    return this.placeProblem(pid, kind, tx, ty) === null;
+  }
+  // why a building cannot go here: null if it can
+  placeProblem(pid, kind, tx, ty) {
+    const d = BUILDINGS[kind];
     const map = this.map;
     for (let y = ty; y < ty + d.size; y++) {
       for (let x = tx; x < tx + d.size; x++) {
-        if (!map.free(x, y)) return false;
-        if (p.faction === 'infected' && !d.anywhere) {
-          const i = y * map.w + x;
-          if (this.webOwner[i] !== pid || this.web[i] < 0.5) return false;
-        }
+        if (!map.free(x, y)) return 'cantBuild';
+        const i = y * map.w + x;
+        // green zones are kept for extraction: only plants and roots stand on them,
+        // and only where the player has seen the ground
+        const onField = map.fieldId[i] >= 0;
+        if (d.field && (!onField || (pid === this.viewer && !this.explored[i]))) return 'needField';
+        if (!d.field && onField) return 'notOnField';
+        if (this.players[pid].faction === 'infected' && !d.anywhere && (this.webOwner[i] !== pid || this.web[i] < 0.5)) return 'needWeb';
       }
     }
-    if (d.drain) {
-      const px = (tx + d.size / 2) * TILE, py = (ty + d.size / 2) * TILE;
-      const r = d.drainR * TILE;
-      if (!this.resources.some((n) => !n.dead && !n.root && dist(n.x, n.y, px, py) <= r)) return false;
-    }
-    return true;
+    return null;
   }
 
   place(pid, kind, tx, ty, workers = []) {
     const d = BUILDINGS[kind];
     const p = this.players[pid];
     if (!this.reqMet(pid, kind)) return 'needs';
-    if (!this.canPlace(pid, kind, tx, ty)) return 'cantBuild';
+    if (BUILDINGS[kind]?.faction !== p.faction) return 'cantBuild';
+    const why = this.placeProblem(pid, kind, tx, ty);
+    if (why) return why;
     if (p.res < d.cost) return 'noMoney';
     p.res -= d.cost;
     const b = this.addBuilding(kind, pid, tx, ty, false);
@@ -452,8 +478,6 @@ export class World {
   removeBuilding(b) {
     b.dead = true;
     for (let y = b.ty; y < b.ty + b.size; y++) for (let x = b.tx; x < b.tx + b.size; x++) this.map.setBlock(x, y, BLOCK_BUILDING, false, b);
-    for (const n of b.nodes) if (n.root === b) n.root = null;
-    b.nodes = [];
   }
 
   // ---------- production ----------
@@ -494,21 +518,23 @@ export class World {
     p.stats.built++;
     this.emit('trained', { owner: b.owner, kind, x: u.x, y: u.y });
     const r = b.rally;
-    const isEng = u.def.role === 'worker' && p.faction === 'humans';
+    const harv = u.def.role === 'harvester';
     if (r && r.target && !r.target.dead) {
       this.cmdSmart([u], r.target.x, r.target.y, r.target);
+    } else if (harv) {
+      this.autoHarvest(u);
     } else if (r) {
-      if (isEng) this.autoHarvest(u, r.x, r.y);
-      else this.cmdMove([u], r.x + (this.rand() - 0.5) * 40, r.y + (this.rand() - 0.5) * 40);
-    } else if (isEng) {
-      this.autoHarvest(u, b.x, b.y);
+      this.cmdMove([u], r.x + (this.rand() - 0.5) * 40, r.y + (this.rand() - 0.5) * 40);
     }
     return u;
   }
 
-  autoHarvest(u, x, y) {
-    const n = this.nearestResource(x, y, TILE * 14);
-    if (n) u.order = { type: 'harvest', node: n, phase: 'go', t: 0 };
+  // a harvester with nothing to do goes to the zone nearest to its plant
+  autoHarvest(u, fid = -1) {
+    if (u.def.role !== 'harvester') return false;
+    u.order = { type: 'harvest', field: fid, tile: -1, phase: u.carry >= u.def.cap ? 'return' : 'go', t: 0, dock: null };
+    u.idleT = 0;
+    return true;
   }
 
   // ---------- commands ----------
@@ -607,10 +633,21 @@ export class World {
     }
     const workers = units.filter((u) => u.def.role === 'worker');
     const others = units.filter((u) => u.def.role !== 'worker');
+    const harvs = units.filter((u) => u.def.role === 'harvester');
     const faction = this.players[owner].faction;
-    if (target && target.type === 'resource' && faction === 'humans' && workers.length) {
-      for (const u of workers) { u.order = { type: 'harvest', node: target, phase: u.carry >= ECON.carry ? 'return' : 'go', t: 0 }; u.resume = null; }
-      if (others.length) this.cmdMove(others, x, y);
+    if (target && target.type === 'field' && harvs.length) {
+      for (const u of harvs) {
+        u.order = { type: 'harvest', field: target.id, tile: this.fieldAmt[target.tile] >= ECON.minTile ? target.tile : -1, phase: u.carry >= u.def.cap ? 'return' : 'go', t: 0, dock: null };
+        u.resume = null;
+      }
+      const rest = units.filter((u) => u.def.role !== 'harvester');
+      if (rest.length) this.cmdMove(rest, x, y);
+      return 'harvest';
+    }
+    if (target && target.type === 'building' && target.owner === owner && target.built && target.def.refinery && harvs.length) {
+      for (const u of harvs) u.order = { type: 'harvest', field: -1, tile: -1, phase: u.carry > 0 ? 'return' : 'go', t: 0, dock: target };
+      const rest = units.filter((u) => u.def.role !== 'harvester');
+      if (rest.length) this.cmdMove(rest, x, y);
       return 'harvest';
     }
     if (target && target.type === 'corpse' && faction === 'infected' && workers.length) {
@@ -626,10 +663,7 @@ export class World {
         return 'build';
       }
       if (target.def.dropoff) {
-        for (const u of workers) {
-          if (u.carry > 0) u.order = { type: 'harvest', node: u.order && u.order.node, phase: 'return', t: 0 };
-          else if (u.carryCorpse > 0) u.order = { type: 'collect', corpse: null, t: 0, lastX: u.x, lastY: u.y };
-        }
+        for (const u of workers) if (u.carryCorpse > 0) u.order = { type: 'collect', corpse: null, t: 0, lastX: u.x, lastY: u.y };
       }
     }
     this.cmdMove(units, x, y);
@@ -680,15 +714,19 @@ export class World {
     this.recountSupply();
     this.processPaths(16);
     for (const ai of this.ais) ai.update(dt);
-    const units = this.units;
-    for (let i = 0; i < units.length; i++) if (!units[i].dead) this.updateUnit(units[i], dt);
+    // alternate the update order every tick so no player always shoots first
+    const units = this.units, bs = this.buildings, rev = this.tickN & 1;
+    for (let k = 0; k < units.length; k++) { const u = units[rev ? units.length - 1 - k : k]; if (!u.dead) this.updateUnit(u, dt); }
     this.moveUnits(dt);
-    for (let i = 0; i < this.buildings.length; i++) if (!this.buildings[i].dead) this.updateBuilding(this.buildings[i], dt);
+    for (let k = 0; k < bs.length; k++) { const b = bs[rev ? bs.length - 1 - k : k]; if (!b.dead) this.updateBuilding(b, dt); }
     this.updateProjectiles(dt);
     this.updateClouds(dt);
     this.webT -= dt;
     if (this.webT <= 0) { this.webT = 0.25; this.updateWeb(false); }
     this.updateCorpses(dt);
+    this.fieldT -= dt;
+    if (this.fieldT <= 0) { this.fieldT = 1; this.regrowFields(); }
+    else if (this.fieldDirty && this.tickN % 15 === 0) { this.fieldDirty = false; this.fieldVersion++; }
     if (this.tickN % 6 === 0) this.updateFog();
     if (this.tickN % 30 === 0) this.checkVictory();
     if (this.tickN % 30 === 0 || this.anyDead) this.cleanup();
@@ -698,7 +736,6 @@ export class World {
     this.anyDead = false;
     this.units = this.units.filter((u) => !u.dead);
     this.buildings = this.buildings.filter((b) => !b.dead);
-    this.resources = this.resources.filter((r) => !r.dead);
     this.corpses = this.corpses.filter((c) => !c.dead);
   }
 
@@ -772,6 +809,13 @@ export class World {
   }
 
   idle(u, dt) {
+    if (u.def.role === 'harvester') {
+      // a harvester left idle goes back to work after a short pause
+      if (u.dest) this.moveTo(u, u.dest.x, u.dest.y, 0);
+      u.idleT += dt;
+      if (u.idleT > 4 && (u.carry > 0 || this.nearestRefinery(u.owner, u.x, u.y))) this.autoHarvest(u);
+      return;
+    }
     if (!u.weapon || u.def.role === 'worker') {
       if (u.dest) this.moveTo(u, u.dest.x, u.dest.y, 0);
       return;
@@ -843,51 +887,82 @@ export class World {
     }
   }
 
+  // harvester cycle: drive to a rich tile of the zone, scoop, haul to the plant, unload
   doHarvest(u, o, dt) {
-    if (u.carry >= ECON.carry) o.phase = 'return';
-    if (o.phase === 'return') {
-      const drop = this.nearestDropoff(u);
-      if (!drop) { if (!u.carry) u.order = null; return; }
-      if (this.rectDist(drop, u.x, u.y) <= u.radius + 8) {
-        this.addRes(this.players[u.owner], u.carry);
-        this.emit('deliver', { x: u.x, y: u.y, owner: u.owner, amount: u.carry });
-        u.carry = 0;
-        o.phase = 'go';
-        this.stopMove(u);
+    const cap = u.def.cap || 100;
+    if ((o.phase === 'go' || o.phase === 'mine') && u.carry >= cap - 0.01) o.phase = 'return';
+    if (o.phase === 'return' || o.phase === 'unload') {
+      let drop = o.dock && !o.dock.dead && o.dock.built && o.dock.owner === u.owner ? o.dock : null;
+      if (!drop) drop = o.dock = this.nearestRefinery(u.owner, u.x, u.y);
+      if (!drop) { if (u.carry <= 0) { u.order = null; u.idleT = 0; } else if (u.dest) this.stopMove(u); return; }
+      if (o.phase === 'unload' || this.rectDist(drop, u.x, u.y) <= u.radius + 10) {
+        if (o.phase !== 'unload') { o.phase = 'unload'; this.stopMove(u); }
+        u.working = 0.2;
+        const amt = Math.min(u.carry, ECON.unloadRate * dt);
+        u.carry -= amt;
+        this.addRes(this.players[u.owner], amt);
+        if (u.carry <= 0.01) {
+          u.carry = 0;
+          this.emit('deliver', { x: u.x, y: u.y, owner: u.owner, amount: cap });
+          o.phase = 'go'; o.tile = -1;
+        }
       } else this.moveTo(u, drop.x, drop.y, 0);
       return;
     }
-    let node = o.node;
-    if (!node || node.dead || node.root) {
-      const lx = node ? node.x : u.x, ly = node ? node.y : u.y;
-      node = o.node = this.nearestResource(lx, ly, TILE * 10);
-      if (!node) {
+    let i = o.tile;
+    if (i < 0 || this.fieldAmt[i] < 1 || this.map.block[i]) {
+      i = o.tile = this.pickFieldTile(u, o);
+      if (i < 0) {
         if (u.carry > 0) o.phase = 'return';
-        else { u.order = null; u.home = { x: u.x, y: u.y }; }
+        else { u.order = null; u.idleT = -6; this.stopMove(u); }
         return;
       }
     }
-    const d = dist(u.x, u.y, node.x, node.y) - node.radius - u.radius;
+    const w = this.map.w;
+    const px = (i % w + 0.5) * TILE, py = (Math.floor(i / w) + 0.5) * TILE;
+    const d = dist(u.x, u.y, px, py);
     if (o.phase === 'mine') {
-      if (d > TILE * 1.1) { o.phase = 'go'; return; }
-      u.angle = turnToward(u.angle, Math.atan2(node.y - u.y, node.x - u.x), 10 * dt);
+      if (d > TILE * 1.3) { o.phase = 'go'; return; }
       u.working = 0.2;
+      u.carry += this.takeField(i, Math.min(ECON.harvestRate * dt, cap - u.carry));
       o.t += dt;
-      if (o.t >= ECON.mineTime) {
-        const take = Math.min(ECON.carry, node.amount);
-        node.amount -= take;
-        u.carry = take;
-        this.emit('mine', { x: node.x, y: node.y, owner: u.owner });
-        if (node.amount <= 0) this.removeResource(node);
-        o.phase = 'return';
-      }
+      if (o.t > 0.45) { o.t = 0; this.emit('mine', { x: px, y: py, owner: u.owner, id: u.id }); }
+      if (u.carry >= cap - 0.01) { o.phase = 'return'; o.tile = -1; }
+      else if (this.fieldAmt[i] < 1) { o.tile = -1; o.phase = 'go'; }
       return;
     }
-    if (d <= TILE * 0.75) {
-      o.phase = 'mine';
-      o.t = 0;
-      this.stopMove(u);
-    } else this.moveTo(u, node.x, node.y, 0);
+    if (d <= TILE * 0.8 || (u.arrived && d < TILE * 1.6)) { o.phase = 'mine'; o.t = 0; this.stopMove(u); }
+    else this.moveTo(u, px, py, 0);
+  }
+
+  // richest nearby tile of the ordered zone that no other harvester is working; else the zone
+  // nearest to the plant
+  pickFieldTile(u, o) {
+    const w = this.map.w;
+    const claimed = new Set();
+    for (const v of this.units) if (v !== u && !v.dead && v.order && v.order.type === 'harvest' && v.order.tile >= 0) claimed.add(v.order.tile);
+    let best = -1, bs = Infinity;
+    const scan = (f) => {
+      for (const i of f.tiles) {
+        const a = this.fieldAmt[i];
+        if (a < ECON.minTile || this.map.block[i]) continue;
+        const s = dist(u.x, u.y, (i % w + 0.5) * TILE, (Math.floor(i / w) + 0.5) * TILE) + (claimed.has(i) ? TILE * 8 : 0) - a * 0.02 * TILE;
+        if (s < bs) { bs = s; best = i; }
+      }
+    };
+    if (o.field >= 0 && this.fields[o.field]) scan(this.fields[o.field]);
+    if (best < 0) {
+      const home = this.nearestRefinery(u.owner, u.x, u.y);
+      const ox = home ? home.x : u.x, oy = home ? home.y : u.y;
+      let pick = null, pd = TILE * 26;
+      for (const f of this.fields) {
+        if (f.total < ECON.minTile * 4) continue;
+        const d = dist(ox, oy, f.cx * TILE, f.cy * TILE);
+        if (d < pd) { pd = d; pick = f; }
+      }
+      if (pick) { o.field = pick.id; scan(pick); }
+    }
+    return best;
   }
 
   doCollect(u, o, dt) {
@@ -1277,16 +1352,8 @@ export class World {
       b.drainT -= dt;
       if (b.drainT <= 0) {
         b.drainT = 1;
-        this.attachRoot(b);
-        let total = 0;
-        for (const n of [...b.nodes]) {
-          if (n.dead) continue;
-          const take = Math.min(b.def.drain, n.amount);
-          n.amount -= take;
-          total += take;
-          if (n.amount <= 0) this.removeResource(n);
-        }
-        if (total > 0) this.addRes(p, total);
+        const got = this.drainField(b.x, b.y, b.def.drainR * TILE, b.def.drain);
+        if (got > 0) this.addRes(p, got);
       }
     }
     if (b.def.web && b.webR < b.def.web) b.webR = Math.min(b.def.web, b.webR + 0.6 * dt);

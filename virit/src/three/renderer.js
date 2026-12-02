@@ -8,10 +8,12 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { TILE, UNITS, BUILDINGS, WEAPONS, VIRIT, SLOT_COLORS } from '../config.js';
 import { Terrain, BORDER, detailTexture, veinTexture, waterNormals } from './terrain.js';
-import { getModel, crystalCluster, decorModels, wreckModel, corpseModels } from './models.js';
+import { T } from '../map.js';
+import { getModel, decorModels, wreckModel, corpseModels } from './models.js';
+import { buildCity, cityMaterial, flatWalls } from './city.js';
 import { Particles, Tracers } from './fx.js';
 import { U, withFow } from './shared.js';
-import { DEFS, env, hasModel, isAnimated, makeActor, makeBuilding, vehicleModel, propModel, crystalModel, PROPS, teamMaterial, actorHeight, ASSET_ROOT, measure } from './assets.js';
+import { DEFS, env, hasModel, isAnimated, makeActor, makeBuilding, vehicleModel, propModel, PROPS, teamMaterial, actorHeight, ASSET_ROOT, measure } from './assets.js';
 
 const TAU = Math.PI * 2;
 const rgb = (h) => { const c = new THREE.Color(h); return [c.r, c.g, c.b]; };
@@ -22,7 +24,7 @@ const UP = new THREE.Vector3(0, 1, 0);
 // terrain: detail grain, decals (scorch marks), and the Weave drawn as glowing veins
 const terrainFrag = (fs, photo = false) => fs
   .replace('#include <map_fragment>', `#include <map_fragment>
-    float webGlow = 0.0;
+    float webGlow = 0.0, fieldGlow = 0.0, fieldEdge = 0.0;
     {
       ${photo ? '' : `float d1 = texture2D(uDetail, vWorldXZ * 0.45).r;
       float d2 = texture2D(uDetail, vWorldXZ * 1.9).r;
@@ -30,6 +32,23 @@ const terrainFrag = (fs, photo = false) => fs
       vec2 muv = vFowUv;
       if (muv.x >= 0.0 && muv.y >= 0.0 && muv.x <= 1.0 && muv.y <= 1.0) {
         diffuseColor.rgb *= texture2D(uDecal, vec2(muv.x, 1.0 - muv.y)).rgb;
+        // green zones: lush grass threaded with glowing virit; it withers as the field is mined out
+        vec4 fld = texture2D(uField, muv);
+        float fm = smoothstep(0.32, 0.68, fld.r);
+        float amt = clamp(fld.g / max(fld.r, 0.02), 0.0, 1.0);
+        vec3 lush = diffuseColor.rgb * vec3(0.6, 1.08, 0.46);
+        vec3 dry = diffuseColor.rgb * vec3(1.02, 0.9, 0.68);
+        diffuseColor.rgb = mix(diffuseColor.rgb, mix(dry, lush, smoothstep(0.04, 0.45, amt)), fm);
+        float fv1 = texture2D(uVein, vWorldXZ * 0.29 + vec2(0.5, 0.2)).r;
+        float fv2 = texture2D(uVein, vWorldXZ * 0.63 + vec2(0.13, 0.61)).r;
+        float fhalo = max(smoothstep(0.15, 0.4, fv1), smoothstep(0.2, 0.45, fv2) * 0.7) * fm;
+        float fvein = max(smoothstep(0.55, 0.95, fv1), smoothstep(0.6, 0.95, fv2) * 0.8) * fm * smoothstep(0.02, 0.5, amt);
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.5, 0.42, 0.55), fhalo * 0.6);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.2, 0.03, 0.3), fvein * 0.92);
+        fieldGlow = fvein * (0.25 + 0.5 * amt);
+        float fe = abs(fld.r - 0.5);
+        fieldEdge = (1.0 - smoothstep(0.0, fwidth(fld.r) * 1.6 + 0.004, fe)) * step(0.001, fld.r);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.5, 0.85, 0.3), fieldEdge * 0.5);
         float web = texture2D(uWeb, muv).r;
         float wv = smoothstep(0.1, 0.55, web);
         float v1 = texture2D(uVein, vWorldXZ * 0.21).r;
@@ -53,7 +72,9 @@ const terrainFrag = (fs, photo = false) => fs
       }
     }`)
   .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-    totalEmissiveRadiance += vec3(0.62, 0.2, 1.0) * webGlow * (0.55 + 0.45 * sin(uTime * 2.1 + vWorldXZ.x * 0.6 + vWorldXZ.y * 0.45));`);
+    totalEmissiveRadiance += vec3(0.62, 0.2, 1.0) * webGlow * (0.55 + 0.45 * sin(uTime * 2.1 + vWorldXZ.x * 0.6 + vWorldXZ.y * 0.45));
+    totalEmissiveRadiance += vec3(0.5, 0.12, 1.0) * fieldGlow * (0.45 + 0.35 * sin(uTime * 1.4 + vWorldXZ.x * 0.9 - vWorldXZ.y * 0.7));
+    totalEmissiveRadiance += vec3(0.3, 0.75, 0.2) * fieldEdge * 0.22;`);
 
 
 // photographic ground: five Poly Haven layers in texture arrays, mixed by the splat weights with a
@@ -74,8 +95,9 @@ const groundFrag = (fs) => fs
       vec3 cg = texture(uGCol, vec3(guv, 0.0)).rgb;
       cg = mix(cg, texture(uGCol, vec3(vWorldXZ * uGScale * 0.31 + vec2(0.31, 0.77), 0.0)).rgb, 0.4);
       vec3 cd = texture(uGCol, vec3(guv, 1.0)).rgb;
-      vec3 cr = texture(uGCol, vec3(guv * 0.8, 2.0)).rgb;
-      vec3 cm = texture(uGCol, vec3(guv, 3.0)).rgb;
+      cd = mix(cd, vec3(dot(cd, vec3(0.333))), 0.4) * vec3(0.8, 0.76, 0.72);
+      vec3 cr = texture(uGCol, vec3(guv * 0.9, 2.0)).rgb;
+      vec3 cm = texture(uGCol, vec3(guv * 2.4, 3.0)).rgb;
       vec3 cb = texture(uGCol, vec3(guv, 4.0)).rgb;
       float wg = max(0.0, 1.0 - sp.r - sp.g - sp.b - sp.a);
       vec3 L = vec3(0.333);
@@ -88,18 +110,20 @@ const groundFrag = (fs) => fs
       vec3 col = cg * gW0.x + cd * gW0.y + cr * gW0.z + cm * gW0.w + cb * gW1;
       col = mix(col, col * vec3(0.78, 0.66, 0.86), gW1);
       col *= 0.8 + texture2D(uDetail, vWorldXZ * 0.045).r * 0.4;
+      vec4 mk = texture2D(uMark, (vWorldXZ - uSplatRect.xy) / uSplatRect.zw);
+      col = mix(col, mk.rgb * 0.8, mk.a * gW0.z);
       diffuseColor.rgb *= col;
     }
     #include <map_fragment>`)
   .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-    roughnessFactor = dot(gW0, vec4(0.96, 0.94, 0.84, 0.6)) + gW1 * 0.92;
+    roughnessFactor = dot(gW0, vec4(0.96, 0.94, 0.86, 0.8)) + gW1 * 0.92;
     roughnessFactor = mix(roughnessFactor, 0.38, webWet * 0.8);`)
   .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
     {
       vec3 nt = (texture(uGNrm, vec3(gUv, 0.0)).xyz * 2.0 - 1.0) * gW0.x
         + (texture(uGNrm, vec3(gUv, 1.0)).xyz * 2.0 - 1.0) * gW0.y
-        + (texture(uGNrm, vec3(gUv * 0.8, 2.0)).xyz * 2.0 - 1.0) * gW0.z
-        + (texture(uGNrm, vec3(gUv, 3.0)).xyz * 2.0 - 1.0) * gW0.w
+        + (texture(uGNrm, vec3(gUv * 0.9, 2.0)).xyz * 2.0 - 1.0) * gW0.z
+        + (texture(uGNrm, vec3(gUv * 2.4, 3.0)).xyz * 2.0 - 1.0) * gW0.w
         + (texture(uGNrm, vec3(gUv, 4.0)).xyz * 2.0 - 1.0) * gW1;
       nt.xy *= 1.3;
       vec3 Ng = normalize(vWN);
@@ -108,18 +132,6 @@ const groundFrag = (fs) => fs
       vec3 Nw = normalize(T * nt.x + B * nt.y + Ng * max(nt.z, 0.05));
       normal = normalize((viewMatrix * vec4(Nw, 0.0)).xyz);
     }`);
-
-// virit crystal: the scanned ice keeps its facets and cracks, recoloured violet with an inner glow
-function crystalMaterial(src) {
-  const m = new THREE.MeshStandardMaterial({ map: src.map || null, normalMap: src.normalMap || null, roughness: 0.14, metalness: 0.05, emissive: new THREE.Color('#9b4dff'), envMapIntensity: 1.8 });
-  return withFow(m, 'crystalPhoto', (fs) => fs
-    .replace('#include <common>', '#include <common>\nfloat crystLum = 0.5;')
-    .replace('#include <map_fragment>', `#include <map_fragment>
-      crystLum = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11));
-      diffuseColor.rgb = mix(vec3(0.07, 0.02, 0.12), vec3(0.72, 0.42, 1.0), smoothstep(0.2, 0.95, crystLum));`)
-    .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-      totalEmissiveRadiance = emissive * (0.12 + 0.9 * crystLum * crystLum) * (0.8 + 0.2 * sin(uTime * 1.6 + vWorldXZ.x * 1.3 + vWorldXZ.y));`));
-}
 
 // living ground under infected organs: an irregular, slightly domed membrane
 function organPadGeometry(size, seed) {
@@ -228,7 +240,6 @@ export class Renderer {
     this.mats = {
       body: withFow(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, metalness: 0.12 }), 'body'),
       glow: withFow(new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false, color: new THREE.Color(2.2, 2.2, 2.2) }), 'glow'),
-      crystal: withFow(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.18, metalness: 0.35, emissive: new THREE.Color('#7b32e6'), emissiveIntensity: 1.25, flatShading: true }), 'crystal'),
       ring: new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.95, depthTest: false, depthWrite: false, toneMapped: false }),
       ping: new THREE.MeshBasicMaterial({ transparent: true, depthTest: false, depthWrite: false, toneMapped: false, blending: THREE.AdditiveBlending }),
       ghost: new THREE.MeshStandardMaterial({ vertexColors: true, transparent: true, opacity: 0.55, roughness: 0.6, depthWrite: false }),
@@ -314,6 +325,13 @@ export class Renderer {
     // terrain
     const terrain = new Terrain(world);
     this.terrain = terrain;
+    // green zones: R mask, G virit left (updated as fields are mined and regrow)
+    this.fieldData = new Uint8Array(map.w * map.h * 4);
+    U.uField.value = new THREE.DataTexture(this.fieldData, map.w, map.h, THREE.RGBAFormat, THREE.UnsignedByteType);
+    U.uField.value.magFilter = U.uField.value.minFilter = THREE.LinearFilter;
+    this.fieldVer = -1; this.fieldT = 0;
+    this.updateFields(true);
+    U.uMark.value = photo ? terrain.buildMarkings() : null;
     let tmat;
     if (photo) {
       U.uGCol.value = env.ground.col;
@@ -327,7 +345,9 @@ export class Renderer {
     tmesh.receiveShadow = true;
     scene.add(tmesh);
     this.terrainMesh = tmesh;
-    // water
+    // water (only on maps that have some)
+    this.water = null;
+    if (terrain.hasWater) {
     const wn = this.waterN;
     wn.repeat.set(terrain.W / 3, terrain.H / 3);
     // water depth from the terrain heights: clear shallows, dark deep water, a wet shoreline
@@ -355,6 +375,10 @@ export class Renderer {
     water.receiveShadow = true;
     scene.add(water);
     this.water = water;
+    }
+    // the city: ruined blocks on the map and past its edge
+    this.cityMat = cityMaterial(env.walls || flatWalls());
+    this.cityMeshes = buildCity(scene, [...map.structures, ...terrain.outer], (x, z) => terrain.heightAt(x, z), this.cityMat);
     // fog of war, Weave and decal textures
     const n = map.w * map.h;
     this.fowData = new Uint8Array(n).fill(world.viewer < 0 ? 255 : 20);
@@ -451,11 +475,6 @@ export class Renderer {
       for (const t of [this.fleshTex, this.fleshNrm]) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; }
     }
     this.fleshMat = this.fleshTex ? withFow(new THREE.MeshStandardMaterial({ map: this.fleshTex, normalMap: this.fleshNrm, normalScale: new THREE.Vector2(1.6, 1.6), roughness: 0.32, metalness: 0, color: '#8a4f63' }), 'fow') : null;
-    const cm = photo ? crystalModel() : null;
-    this.crystalBatches = cm
-      ? cm.parts.map((p) => new Batch(scene, p.geo, crystalMaterial(p.mat), true, Math.max(16, world.resources.length)))
-      : [new Batch(scene, crystalCluster(3), this.mats.crystal, true, Math.max(16, world.resources.length))];
-    this.crystalReal = !!cm;
     this.corpseBatches = {
       human: new Batch(scene, this.corpseGeo.human, this.mats.body, false, 32),
       infected: new Batch(scene, this.corpseGeo.infected, this.mats.body, false, 32),
@@ -519,6 +538,7 @@ export class Renderer {
     if (this.terrain) this.terrain.texture.dispose();
     this.waterDepth?.dispose();
     U.uFow.value?.dispose(); U.uWeb.value?.dispose(); U.uDecal.value?.dispose();
+    U.uField.value?.dispose(); U.uMark.value?.dispose(); this.terrain?.splat?.dispose();
     this.composer?.dispose?.();
     this.scene = null;
   }
@@ -617,20 +637,20 @@ export class Renderer {
       if (hit) { const d = hit.distanceTo(ray.origin); if (d < bt) { bt = d; best = b; } }
     }
     if (best) return best;
-    for (const r of w.resources) {
-      if (r.dead || (w.viewer >= 0 && !w.explored[r.ty * w.map.w + r.tx])) continue;
-      const s = this.worldToScreen(r.x, r.y, 0.3);
-      const d = Math.hypot(s.x - sx, s.y - sy);
-      if (d < this.radiusPx(r.x, r.y, 0.45) + slopPx && d < bd) { bd = d; best = r; }
-    }
-    if (best) return best;
     for (const c of w.corpses) {
       if (c.dead || !w.isVisible(c)) continue;
       const s = this.worldToScreen(c.x, c.y, 0.05);
       const d = Math.hypot(s.x - sx, s.y - sy);
       if (d < this.radiusPx(c.x, c.y, 0.35) + slopPx && d < bd) { bd = d; best = c; }
     }
-    return best;
+    if (best) return best;
+    // a green zone under the cursor
+    const g = this.ground(sx, sy, tmpV);
+    if (g) {
+      const tx = Math.floor(g.x), ty = Math.floor(g.z);
+      if (w.map.inside(tx, ty) && (w.viewer < 0 || w.explored[ty * w.map.w + tx])) return w.pickField(tx * TILE + TILE / 2, ty * TILE + TILE / 2);
+    }
+    return null;
   }
   rayAt(sx, sy) {
     this.raycaster.setFromCamera(new THREE.Vector2((sx / this.w) * 2 - 1, -(sy / this.h) * 2 + 1), this.camera);
@@ -642,8 +662,22 @@ export class Renderer {
   }
 
   // ---------------- textures that follow the simulation ----------------
+  updateFields(force = false) {
+    const w = this.world, map = w.map, d = this.fieldData;
+    for (let i = 0; i < map.w * map.h; i++) {
+      const on = map.fieldId[i] >= 0;
+      d[i * 4] = on ? 255 : 0;
+      d[i * 4 + 1] = on && w.fieldMax[i] > 0 ? Math.round(255 * Math.min(1, w.fieldAmt[i] / w.fieldMax[i])) : 0;
+      d[i * 4 + 3] = 255;
+    }
+    U.uField.value.needsUpdate = true;
+    this.fieldVer = w.fieldVersion;
+  }
+
   updateLayers(dt) {
     const w = this.world, map = w.map, n = map.w * map.h;
+    this.fieldT -= dt;
+    if (w.fieldVersion !== this.fieldVer && this.fieldT <= 0) { this.fieldT = 0.5; this.updateFields(); }
     this.webT -= dt;
     if (w.webVersion !== this.webVer && this.webT <= 0) {
       this.webVer = w.webVersion; this.webT = 0.25;
@@ -814,9 +848,11 @@ export class Renderer {
         }
         break;
       case 'mine':
-        if (this.vis(e.x, e.y) && Math.random() < 0.6) {
-          const X = e.x / TILE, Z = e.y / TILE, Y = this.hAt(e.x, e.y) + 0.4;
-          for (let i = 0; i < 3; i++) A.spawn(X, Y, Z, (Math.random() - 0.5) * 2, 1 + Math.random() * 2, (Math.random() - 0.5) * 2, 0.4, 0.1, 0, 1.2, 0.7, 1.8, 1, 1, 6);
+        // the harvester's cutters throw up dust and violet sparks of virit
+        if (this.vis(e.x, e.y) && Math.random() < 0.7) {
+          const X = e.x / TILE, Z = e.y / TILE, Y = this.hAt(e.x, e.y) + 0.12;
+          for (let i = 0; i < 2; i++) A.spawn(X + (Math.random() - 0.5) * 0.6, Y + 0.1, Z + (Math.random() - 0.5) * 0.6, (Math.random() - 0.5) * 1.5, 0.8 + Math.random() * 1.5, (Math.random() - 0.5) * 1.5, 0.45, 0.06, 0, 0.8, 0.35, 1.2, 1, 1, 5);
+          if (Math.random() < 0.5) S.spawn(X + (Math.random() - 0.5) * 0.7, Y, Z + (Math.random() - 0.5) * 0.7, (Math.random() - 0.5) * 0.4, 0.25, (Math.random() - 0.5) * 0.4, 1.4, 0.3, 0.5, 0.42, 0.4, 0.3, 0.35, 1.5, 0);
         }
         break;
       case 'leap':
@@ -1141,19 +1177,23 @@ export class Renderer {
     return o;
   }
 
-  syncCrystals() {
-    const w = this.world, BS = this.crystalBatches;
-    for (const B of BS) B.begin();
-    for (const r of w.resources) {
-      if (r.dead) continue;
-      if (w.viewer >= 0 && !w.explored[r.ty * w.map.w + r.tx]) continue;
-      const f = Math.max(0, r.amount / r.max);
-      const s = (0.55 + 0.6 * f) * (this.crystalReal ? 0.95 : 1);
-      const X = r.x / TILE, Z = r.y / TILE;
-      tmpM.compose(tmpV.set(X, this.terrain.heightAt(X, Z) - 0.08, Z), tmpQ.setFromAxisAngle(UP, r.seed * TAU), tmpS.set(s * 1.25, s * (0.8 + r.seed * 0.5), s * 1.25));
-      for (const B of BS) B.push(tmpM);
+  // spores drifting up from rich green zones in view
+  syncFields(dt) {
+    const w = this.world, map = w.map;
+    this.sporeT = (this.sporeT || 0) - dt;
+    if (this.sporeT > 0 || !w.fields.length) return;
+    this.sporeT = 0.06;
+    const t = this.target;
+    for (let k = 0; k < 3; k++) {
+      const tx = Math.floor(t.x + (Math.random() - 0.5) * 30), ty = Math.floor(t.z + (Math.random() - 0.5) * 24);
+      if (!map.inside(tx, ty)) continue;
+      const i = ty * map.w + tx;
+      if (map.fieldId[i] < 0 || w.fieldAmt[i] < 20) continue;
+      if (w.viewer >= 0 && !w.visible[i]) continue;
+      const X = tx + Math.random(), Z = ty + Math.random(), Y = this.terrain.heightAt(X, Z) + 0.05;
+      const f = w.fieldAmt[i] / w.fieldMax[i];
+      this.fxAdd.spawn(X, Y, Z, (Math.random() - 0.5) * 0.2, 0.25 + Math.random() * 0.35, (Math.random() - 0.5) * 0.2, 2.2 + Math.random() * 1.5, 0.05 + 0.04 * f, 0, 0.75, 0.35, 1.0, 0.6, 0.4, -0.02);
     }
-    for (const B of BS) B.end();
   }
 
   syncCorpses(dt) {
@@ -1402,7 +1442,7 @@ export class Renderer {
     this.waterN.offset.set(this.time * 0.012, this.time * 0.008);
     this.syncUnits(dt);
     this.syncBuildings(dt);
-    this.syncCrystals();
+    this.syncFields(dt);
     this.syncCorpses(dt);
     this.syncProjectiles(dt);
     this.fxAdd.update(dt);
@@ -1421,11 +1461,12 @@ export class Renderer {
     c.width = map.w * 2; c.height = map.h * 2;
     const ctx = c.getContext('2d');
     ctx.drawImage(this.terrain.canvas, BORDER * PXT, BORDER * PXT, map.w * PXT, map.h * PXT, 0, 0, c.width, c.height);
-    // tint water and rock so the radar reads clearly
+    // streets light, buildings dark, so the radar reads clearly
     for (let y = 0; y < map.h; y++) for (let x = 0; x < map.w; x++) {
       const tt = map.terrain[y * map.w + x];
-      if (tt === 2) { ctx.fillStyle = 'rgba(30,80,100,0.75)'; ctx.fillRect(x * 2, y * 2, 2, 2); }
-      else if (tt === 3) { ctx.fillStyle = 'rgba(120,115,105,0.55)'; ctx.fillRect(x * 2, y * 2, 2, 2); }
+      if (tt === T.WATER) { ctx.fillStyle = 'rgba(30,80,100,0.75)'; ctx.fillRect(x * 2, y * 2, 2, 2); }
+      else if (tt === T.ROAD) { ctx.fillStyle = 'rgba(120,122,128,0.35)'; ctx.fillRect(x * 2, y * 2, 2, 2); }
+      else if (tt === T.BUILDING) { ctx.fillStyle = 'rgba(25,24,28,0.7)'; ctx.fillRect(x * 2, y * 2, 2, 2); }
     }
     this.miniBase = c;
     this.miniT = 0;
@@ -1445,10 +1486,12 @@ export class Renderer {
       c.drawImage(this.miniBase, 0, 0, size, size);
       c.fillStyle = 'rgba(150,60,200,0.55)';
       for (let y = 0; y < map.h; y++) for (let x = 0; x < map.w; x++) if (w.web[y * map.w + x] > 0.3) c.fillRect(x * k, y * k, k + 0.5, k + 0.5);
-      c.fillStyle = VIRIT.light;
-      for (const r of w.resources) {
-        if (r.dead || (w.viewer >= 0 && !w.explored[r.ty * map.w + r.tx])) continue;
-        c.fillRect((r.tx + 0.2) * k, (r.ty + 0.2) * k, Math.max(1.5, k * 0.6), Math.max(1.5, k * 0.6));
+      // green zones: green while rich in virit, fading out as they are mined
+      for (const f of w.fields) for (const i of f.tiles) {
+        if (w.viewer >= 0 && !w.explored[i]) continue;
+        const a = w.fieldAmt[i] / (w.fieldMax[i] || 1);
+        c.fillStyle = a > 0.05 ? `rgba(${Math.round(120 - 30 * a)},${Math.round(150 + 50 * a)},${Math.round(70 + 20 * a)},0.85)` : 'rgba(110,100,70,0.6)';
+        c.fillRect((i % map.w) * k, Math.floor(i / map.w) * k, k + 0.5, k + 0.5);
       }
       for (const b of w.buildings) {
         if (b.dead || (w.viewer >= 0 && b.owner !== w.viewer && !b.seen)) continue;

@@ -1,6 +1,6 @@
 // Computer opponent. Works for any faction through building roles. Omniscient (no fog), handicapped by think rate and income.
 import { TILE, UNITS, BUILDINGS, FACTIONS, DIFFICULTY, MAX_SUPPLY } from './config.js';
-import { BLOCK_BUILDING, BLOCK_RESOURCE } from './map.js';
+import { BLOCK_BUILDING } from './map.js';
 
 const dist = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
 
@@ -36,7 +36,7 @@ export class AI {
     for (const u of w.units) if (!u.dead && u.owner === pid) units.push(u);
     for (const b of w.buildings) if (!b.dead && b.owner === pid) blds.push(b);
     const workers = units.filter((u) => u.def.role === 'worker');
-    const army = units.filter((u) => u.def.role !== 'worker');
+    const army = units.filter((u) => u.def.role !== 'worker' && u.def.role !== 'harvester');
     const hqs = blds.filter((b) => b.def.role === 'hq');
     const main = hqs.find((b) => b.built) || hqs[0] || blds[0];
     if (!main) return;
@@ -56,23 +56,13 @@ export class AI {
   }
 
   economy() {
-    const { workers, hqs, blds } = this.ctx;
+    const { workers, hqs, blds, units } = this.ctx;
     const w = this.w;
     const humans = this.p.faction === 'humans';
     const builtHq = hqs.filter((b) => b.built);
-    let busyBuilders = 0;
-    for (const u of workers) if (u.order && u.order.type === 'build') busyBuilders++;
-    for (const u of workers) {
-      if (u.order) continue;
-      if (humans) {
-        let best = null, bd = Infinity;
-        for (const h of builtHq) {
-          const n = w.nearestResource(h.x, h.y, TILE * 12);
-          if (n) { const d = dist(u.x, u.y, n.x, n.y); if (d < bd) { bd = d; best = n; } }
-        }
-        if (!best) best = w.nearestResource(u.x, u.y);
-        if (best) u.order = { type: 'harvest', node: best, phase: 'go', t: 0 };
-      } else {
+    if (!humans) {
+      for (const u of workers) {
+        if (u.order) continue;
         let c = null;
         for (const b of blds) {
           c = w.nearestCorpse(b.x, b.y, TILE * 14);
@@ -81,21 +71,24 @@ export class AI {
         if (c) u.order = { type: 'collect', corpse: c, t: 0, lastX: c.x, lastY: c.y };
       }
     }
-    // worker production
-    let target;
-    if (humans) {
-      let nodes = 0;
-      for (const h of builtHq) for (const n of w.resources) if (!n.dead && dist(n.x, n.y, h.x, h.y) < TILE * 10) nodes++;
-      target = Math.min(this.cfg.maxWorkers, Math.max(6, nodes * 2 + 1));
-    } else {
-      target = Math.min(4 + builtHq.length * 2, 10);
-    }
+    // engineers only build; harvesters do the mining
+    const target = humans ? (this.level === 'easy' ? 3 : 4) : Math.min(4 + builtHq.length * 2, 10);
     const queued = builtHq.reduce((s, h) => s + h.queue.length, 0);
     if (workers.length + queued < target) {
       const h = builtHq.find((b) => b.queue.length === 0);
       if (h && this.p.res >= UNITS[this.F.worker].cost) w.train(h, this.F.worker);
     }
-    void busyBuilders;
+    if (humans) {
+      // harvesters: a few per plant, ordered at the plant itself
+      const plants = blds.filter((b) => b.def.refinery && b.built);
+      const per = this.level === 'easy' ? 1 : this.level === 'normal' ? 2 : 3;
+      let have = units.filter((u) => u.def.role === 'harvester').length;
+      for (const b of blds) for (const q of b.queue) if (q.kind === 'harvester') have++;
+      if (have < plants.length * per) {
+        const b = plants.find((x) => x.queue.length === 0);
+        if (b && this.p.res >= UNITS.harvester.cost) w.train(b, 'harvester');
+      }
+    }
   }
 
   planBuild() {
@@ -104,7 +97,9 @@ export class AI {
     const humans = p.faction === 'humans';
     const { workers, hqs } = this.ctx;
     const prod = this.ctx.blds.filter((b) => b.def.trains && b.def.role !== 'hq').length;
+    if (humans && !this.count('refinery')) return this.refinerySpot() ? 'refinery' : null;
     if (p.supplyCap < MAX_SUPPLY && p.supplyCap - p.supplyUsed < 3 + prod * 2 && !this.pending(K.supply)) return K.supply;
+    if (humans && !this.pending('refinery') && t > 200 && p.res > 350 && this.count('refinery') < 1 + Math.min(3, Math.floor(t / 280)) && this.refinerySpot()) return 'refinery';
     if (!humans) {
       const rootsBuilding = this.pending('root');
       if (!rootsBuilding && this.count('root') < 3 * hqs.length + 1) {
@@ -115,7 +110,7 @@ export class AI {
         }
       }
     }
-    if (!this.count(K.barracks) && ((humans ? workers.length >= 6 : t > 55) || t > 70)) return K.barracks;
+    if (!this.count(K.barracks) && ((humans ? this.count('refinery', true) > 0 : t > 55) || t > 70)) return K.barracks;
     const early = this.level === 'hard' ? 110 : this.level === 'normal' ? 150 : 220;
     if (this.count(K.barracks, true) && !this.count(K.factory) && t > early) return K.factory;
     const enemyInfected = w.players.some((q) => q.alive && q.id !== this.pid && q.faction === 'infected');
@@ -123,11 +118,11 @@ export class AI {
     if (this.count(K.defense) < this.cfg.turrets && this.count(K.barracks, true) && t > 200 && !this.pending(K.defense)) return K.defense;
     if (this.count(K.barracks) < 2 && t > 330 && p.res > 300) return K.barracks;
     if (this.level !== 'easy' && this.count(K.factory) < 2 && t > 520 && p.res > 450) return K.factory;
-    if (hqs.length < 3 && t > 240 && !this.pending(K.hq) && p.res > BUILDINGS[K.hq].cost + 50) {
+    // the Weave spreads to new green zones with more nests (their web carries the roots)
+    if (!humans && hqs.length < 3 && t > 240 && !this.pending(K.hq) && p.res > BUILDINGS[K.hq].cost + 50) {
       const main = this.ctx.main;
-      let left = 0;
-      for (const n of w.resources) if (!n.dead && dist(n.x, n.y, main.x, main.y) < TILE * 10) left += n.amount;
-      if (left < 2200 || t > 600 + hqs.length * 300) return K.hq;
+      const left = w.fieldNear(main.x, main.y, TILE * 12).total;
+      if (left < 2500 || t > 600 + hqs.length * 300) return K.hq;
     }
     return null;
   }
@@ -137,6 +132,7 @@ export class AI {
     const { main, workers } = this.ctx;
     let spot = null;
     if (kind === 'root') spot = this.rootSpot || w.findRootSpot(this.pid, main.x, main.y, 8);
+    else if (kind === 'refinery') spot = this.refinerySpot();
     else if (BUILDINGS[kind].role === 'hq') spot = this.expansionSpot(kind);
     else if (BUILDINGS[kind].role === 'defense' || BUILDINGS[kind].role === 'special') {
       const front = this.frontPoint(main, 5);
@@ -148,7 +144,7 @@ export class AI {
     let builder = null, bd = Infinity;
     for (const u of workers) {
       if (u.order && u.order.type === 'build') continue;
-      const d = dist(u.x, u.y, cx, cy) + (u.carry ? 200 : 0) + (u.carryCorpse ? 200 : 0);
+      const d = dist(u.x, u.y, cx, cy) + (u.carryCorpse ? 200 : 0);
       if (d < bd) { bd = d; builder = u; }
     }
     const r = w.place(this.pid, kind, spot.tx, spot.ty, builder ? [builder] : []);
@@ -168,18 +164,47 @@ export class AI {
       for (let x = tx - 1; x <= tx + s; x++) {
         if (x >= tx && x < tx + s && y >= ty && y < ty + s) continue;
         if (!map.inside(x, y)) continue;
-        if (map.block[y * map.w + x] & (BLOCK_BUILDING | BLOCK_RESOURCE)) return false;
+        if (map.block[y * map.w + x] & BLOCK_BUILDING) return false;
       }
     }
     return true;
   }
 
+  // keep ordinary buildings a little off the green zones so harvesters can get in
   nearResource(tx, ty, s, m) {
-    for (const n of this.w.resources) {
-      if (n.dead) continue;
-      if (n.tx >= tx - m && n.tx < tx + s + m && n.ty >= ty - m && n.ty < ty + s + m) return true;
+    const map = this.w.map;
+    for (let y = ty - m; y < ty + s + m; y++) for (let x = tx - m; x < tx + s + m; x++) {
+      if (map.inside(x, y) && map.fieldId[y * map.w + x] >= 0) return true;
     }
     return false;
+  }
+
+  // a 3x3 spot fully on a green zone: our own zones first, nearest to the base, edge of the zone
+  // towards the base so the harvesters keep the rest
+  refinerySpot() {
+    const w = this.w, main = this.ctx.main;
+    const s = BUILDINGS.refinery.size;
+    const plants = this.ctx.blds.filter((b) => b.def.refinery);
+    const fields = w.fields
+      .filter((f) => f.total > 2000)
+      .map((f) => {
+        const cx = (f.cx + 0.5) * TILE, cy = (f.cy + 0.5) * TILE;
+        const mine = plants.filter((b) => dist(b.x, b.y, cx, cy) < TILE * 7).length;
+        const enemy = w.buildings.some((b) => !b.dead && b.owner !== this.pid && dist(b.x, b.y, cx, cy) < TILE * 9);
+        return { f, cx, cy, score: dist(cx, cy, main.x, main.y) + mine * TILE * 60 + (enemy ? TILE * 40 : 0) };
+      })
+      .sort((a, b) => a.score - b.score);
+    for (const o of fields) {
+      let best = null, bd = Infinity;
+      for (const i of o.f.tiles) {
+        const tx = i % w.map.w - 1, ty = Math.floor(i / w.map.w) - 1;
+        if (!w.canPlace(this.pid, 'refinery', tx, ty)) continue;
+        const d = dist((tx + s / 2) * TILE, (ty + s / 2) * TILE, main.x, main.y);
+        if (d < bd) { bd = d; best = { tx, ty }; }
+      }
+      if (best) return best;
+    }
+    return null;
   }
 
   findSpot(kind, x, y) {
@@ -218,16 +243,14 @@ export class AI {
     const fields = w.fields
       .map((f) => {
         const cx = (f.cx + 0.5) * TILE, cy = (f.cy + 0.5) * TILE;
-        let amount = 0;
-        for (const n of w.resources) if (!n.dead && dist(n.x, n.y, cx, cy) < TILE * 6) amount += n.amount;
         const taken = w.buildings.some((b) => !b.dead && dist(b.x, b.y, cx, cy) < TILE * 9);
-        return { f, cx, cy, amount, taken, d: dist(cx, cy, main.x, main.y) };
+        return { f, cx, cy, amount: f.total, taken, d: dist(cx, cy, main.x, main.y) };
       })
       .filter((o) => !o.taken && o.amount > 1500)
       .sort((a, b) => a.d - b.d);
     for (const o of fields) {
       const fx = Math.round(o.f.cx), fy = Math.round(o.f.cy);
-      for (let r = 0; r <= 4; r++) {
+      for (let r = 3; r <= 9; r++) {
         for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
           if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
           const tx = fx - 1 + dx, ty = fy - 1 + dy;
@@ -256,7 +279,7 @@ export class AI {
       if (ud.limit && w.countKind(this.pid, k) >= (this.level === 'hard' ? ud.limit : 1)) continue;
       weights[k] = {
         rifleman: 1, flamer: 0.25 + inf * 1.1, rocketeer: 0.3 + arm * 2,
-        apc: 0.45, tank: 1, artillery: w.countKind(this.pid, 'artillery') < 3 ? 0.4 : 0,
+        apc: 0.45, tank: 1, artillery: w.countKind(this.pid, 'artillery') < 3 ? 0.4 : 0, harvester: 0,
         walker: 0.5, leaper: 0.8, spitter: 0.6 + arm * 1.5, bloater: 0.35,
         brute: 1, queen: 3,
       }[k] ?? 0.5;
@@ -273,7 +296,7 @@ export class AI {
     const w = this.w, p = this.p;
     const reserve = plan ? BUILDINGS[plan].cost * 0.7 : 0;
     for (const b of this.ctx.blds) {
-      if (!b.built || !b.def.trains || b.def.role === 'hq' || b.queue.length >= 2) continue;
+      if (!b.built || !b.def.trains || b.def.role === 'hq' || b.def.role === 'eco' || b.queue.length >= 2) continue;
       const k = this.pickUnit(b);
       if (!k) continue;
       const ud = UNITS[k];

@@ -584,10 +584,46 @@ export function corpseModels() {
   return { human: k1.build().body, infected: k2.build().body };
 }
 
+// virit extraction plant: intake hopper over the field, a processing tower, storage tanks and a
+// dock where harvesters unload
+function refinery(team) {
+  const k = new Kit();
+  slab(k, 3);
+  k.box(1.3, 0.7, 1.1, P.concrete, [-0.55, 0.5, -0.5]);
+  k.box(1.34, 0.08, 1.14, team.main, [-0.55, 0.82, -0.5], { flat: true });
+  k.cyl(0.3, 0.34, 1.5, P.steel, [-0.75, 1.3, -0.6], { seg: 14 });
+  k.cyl(0.33, 0.33, 0.08, team.main, [-0.75, 1.7, -0.6], { seg: 14 });
+  k.torus(0.28, 0.03, P.amber, [-0.75, 1.0, -0.6], { rot: [Math.PI / 2, 0, 0], part: 'glow' });
+  for (const z of [-0.7, -0.15]) {
+    k.cyl(0.22, 0.22, 0.7, P.panel, [0.75, 0.5, z], { seg: 12 });
+    k.sphere(0.22, P.panel, [0.75, 0.85, z], { ws: 12, hs: 6 });
+    k.box(0.03, 0.4, 0.12, '#b56cff', [0.97, 0.5, z], { part: 'glow' });
+  }
+  // unloading dock with a ramp toward the front
+  k.box(1.1, 0.12, 0.9, P.steelDark, [0.1, 0.18, 0.75]);
+  k.box(1.1, 0.06, 0.06, P.amber, [0.1, 0.26, 1.18], { part: 'glow' });
+  k.box(0.5, 0.45, 0.4, P.steel, [-0.55, 0.45, 0.35], { rot: [0.4, 0, 0] });
+  k.cyl(0.05, 0.05, 1.2, P.steelDark, [0.1, 0.95, -0.1], { rot: [0, 0, Math.PI / 2], seg: 6 });
+  return k.build({ height: 1.75 });
+}
+// harvester: wheeled hauler with a cutter drum in front and a hopper behind the cab
+function harvester(team) {
+  const k = new Kit();
+  for (const x of [-0.34, 0.0, 0.34]) for (const z of [-0.3, 0.3]) k.cyl(0.13, 0.13, 0.12, P.rubber, [x, 0.13, z], { rot: [Math.PI / 2, 0, 0], seg: 10 });
+  k.box(1.0, 0.18, 0.5, P.steelDark, [0, 0.28, 0]);
+  k.box(0.32, 0.26, 0.5, team.dark, [0.32, 0.5, 0]);
+  k.box(0.04, 0.1, 0.4, P.glass, [0.49, 0.55, 0], { part: 'glow' });
+  k.box(0.55, 0.3, 0.52, team.main, [-0.2, 0.52, 0]);
+  k.box(0.5, 0.05, 0.46, '#7a3fb0', [-0.2, 0.68, 0], { part: 'glow' });
+  k.cyl(0.12, 0.12, 0.6, P.steel, [0.62, 0.17, 0], { rot: [Math.PI / 2, 0, 0], seg: 10 });
+  for (let i = 0; i < 4; i++) k.box(0.05, 0.27, 0.03, P.black, [0.62, 0.17, -0.24 + i * 0.16], { rot: [0, 0, i * 0.8] });
+  return k.build({ height: 0.75 });
+}
+
 const BUILDERS = {
   engineer, rifleman, flamer, rocketeer, apc, tank, artillery,
   scavenger, walker, leaper, spitter, bloater, brute, queen,
-  hq, generator, barracks, factory, purifier, bunker,
+  hq, generator, barracks, factory, purifier, bunker, refinery, harvester,
   nest, node, root, incubator, womb, sporetower,
 };
 

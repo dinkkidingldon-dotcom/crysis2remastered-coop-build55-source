@@ -295,10 +295,15 @@ export class Hud {
     }
     if (e.type === 'unit') {
       const o = e.order;
-      if (!o) return e.target ? t('s_attack') : t('s_idle');
-      return t('s_' + o.type) || '';
+      const load = e.def.role === 'harvester' ? ` · ${Math.floor(e.carry)}/${e.def.cap}` : '';
+      if (!o) return (e.target ? t('s_attack') : t('s_idle')) + load;
+      if (o.type === 'harvest' && (o.phase === 'return' || o.phase === 'unload')) return t('s_' + o.phase) + load;
+      return (t('s_' + o.type) || '') + load;
     }
-    if (e.type === 'resource') return `${t('amount')}: ${Math.floor(e.amount)}`;
+    if (e.type === 'field') {
+      const f = this.g.world.fields[e.id];
+      return `${t('amount')}: ${Math.floor(f.total)} / ${Math.floor(f.max)}`;
+    }
     return '';
   }
 
@@ -313,8 +318,8 @@ export class Hud {
     this.$sel.className = 'sel';
     if (sel.length === 1) {
       const e = sel[0];
-      const kind = e.type === 'resource' ? 'virit' : e.type === 'corpse' ? null : e.kind;
-      const name = e.type === 'resource' ? t('crystal') : e.type === 'corpse' ? t('corpse') : t(e.kind);
+      const kind = e.type === 'field' ? 'virit' : e.type === 'corpse' ? null : e.kind;
+      const name = e.type === 'field' ? t('field') : e.type === 'corpse' ? t('corpse') : t(e.kind);
       const hp = e.hp != null ? Math.max(0, e.hp / e.maxHp) : null;
       const own = e.owner === w.viewer;
       let queue = '';

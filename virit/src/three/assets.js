@@ -34,6 +34,9 @@ export const DEFS = {
   factory: { file: 'factory', fit: 0.98, yaw: 0, tint: 'team', tintAmt: 0.1 },
   purifier: { file: 'purifier', fit: 1.0, yaw: 0, tint: 'team', tintAmt: 0.08, skipMat: /Grass/i },
   bunker: { file: 'bunker', fit: 0.8, yaw: HALF_PI, turretY: 0.6, tint: 'team', tintAmt: 0.15 },
+  // extraction plant: the processing line along the back, the unloading dock in front
+  refinery: { parts: [['refinery', 0, -0.5, 2.85, HALF_PI], ['crate', 1.05, 0.95, 0.42, 0.3], ['barrel', 0.55, 1.1, 0.28, 0], ['barrel', 0.75, 0.82, 0.28, 0], ['barrel', -1.1, 1.05, 0.28, 0]] },
+  harvester: { file: 'harvester', len: 1.25, yaw: HALF_PI, tint: 'team', tintAmt: 0.15 },
   // infected
   scavenger: { file: 'scavenger', len: 0.75, yaw: HALF_PI, tint: 'team', tintAmt: 0.12, clips: { idle: 'Idle', walk: 'Walk', attack: 'Attack(1)', work: 'Attack(2)', death: 'Death' } },
   walker: { file: 'walker', h: 0.7, yaw: HALF_PI, tint: 'team', tintAmt: 0.1, clips: { idle: 'Idle', walk: 'Walk_InPlace', attack: 'Attack', death: 'FallingBack' } },
@@ -68,7 +71,7 @@ const gltfs = new Map();
 const statics = new Map();
 const actors = new Map();
 const teamMats = new Map();
-export const env = { hdr: null, ground: null, loaded: false };
+export const env = { hdr: null, ground: null, walls: null, loaded: false };
 
 function allFiles() {
   const s = new Set();
@@ -78,11 +81,12 @@ function allFiles() {
     if (d.parts) for (const p of d.parts) s.add(p[0]);
   }
   for (const list of Object.values(PROPS)) for (const f of list) s.add(f);
-  s.add('crystal');
   return [...s];
 }
 
-const GROUND_LAYERS = ['grass', 'dirt', 'rock', 'mud', 'burnt', 'concrete'];
+const GROUND_LAYERS = ['grass', 'dirt', 'asphalt', 'pavement', 'burnt'];
+// facades by building style, then the roof slab
+const WALL_LAYERS = ['wall_concrete', 'wall_brick', 'wall_plaster', 'concrete'];
 
 function loadImage(url) {
   return new Promise((res, rej) => {
@@ -93,19 +97,19 @@ function loadImage(url) {
   });
 }
 
-// ground textures go into two texture arrays (colour and normal), one layer per ground type
-async function loadGround(size) {
+// photo textures go into two texture arrays (colour and normal), one layer per material
+async function loadLayers(names, size) {
   const c = document.createElement('canvas');
   c.width = c.height = size;
   const ctx = c.getContext('2d', { willReadFrequently: true });
   const make = async (suffix, srgb) => {
-    const data = new Uint8Array(size * size * 4 * GROUND_LAYERS.length);
-    for (let i = 0; i < GROUND_LAYERS.length; i++) {
-      const img = await loadImage(`${ASSET_ROOT}tex/${GROUND_LAYERS[i]}_${suffix}.webp`);
+    const data = new Uint8Array(size * size * 4 * names.length);
+    for (let i = 0; i < names.length; i++) {
+      const img = await loadImage(`${ASSET_ROOT}tex/${names[i]}_${suffix}.webp`);
       ctx.drawImage(img, 0, 0, size, size);
       data.set(ctx.getImageData(0, 0, size, size).data, i * size * size * 4);
     }
-    const t = new THREE.DataArrayTexture(data, size, size, GROUND_LAYERS.length);
+    const t = new THREE.DataArrayTexture(data, size, size, names.length);
     t.format = THREE.RGBAFormat;
     t.type = THREE.UnsignedByteType;
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
@@ -117,13 +121,13 @@ async function loadGround(size) {
     t.needsUpdate = true;
     return t;
   };
-  return { col: await make('col', true), nrm: await make('nrm', false), layers: GROUND_LAYERS };
+  return { col: await make('col', true), nrm: await make('nrm', false), layers: names };
 }
 
 export async function loadAssets(onProgress, quality = 'high') {
   if (env.loaded) return;
   const files = allFiles();
-  const total = files.length + 2;
+  const total = files.length + 3;
   let n = 0;
   const tick = () => onProgress?.(++n / total);
   const jobs = files.map(async (f) => {
@@ -139,7 +143,11 @@ export async function loadAssets(onProgress, quality = 'high') {
     tick();
   })());
   jobs.push((async () => {
-    try { env.ground = await loadGround(quality === 'high' ? 1024 : 512); } catch (err) { console.warn('ground', err); }
+    try { env.ground = await loadLayers(GROUND_LAYERS, quality === 'high' ? 1024 : 512); } catch (err) { console.warn('ground', err); }
+    tick();
+  })());
+  jobs.push((async () => {
+    try { env.walls = await loadLayers(WALL_LAYERS, quality === 'high' ? 512 : 256); } catch (err) { console.warn('walls', err); }
     tick();
   })());
   await Promise.all(jobs);
@@ -688,11 +696,6 @@ export function makeBuilding(kind, colorIdx, size) {
 export function vehicleModel(kind) {
   const def = DEFS[kind];
   return def && gltfs.has(def.file) ? staticModel(def.file, def) : null;
-}
-
-// virit deposit: a photo-textured ice cluster, recoloured by the renderer's crystal shader
-export function crystalModel() {
-  return gltfs.has('crystal') ? staticModel('crystal', { h: 0.95 }) : null;
 }
 
 export function propModel(file) {

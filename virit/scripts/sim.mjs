@@ -9,7 +9,7 @@ const size = Number(process.argv[3] || 64);
 const level = process.argv[4] || 'normal';
 const maxMin = Number(process.argv[5] || 25);
 
-const pairs = process.env.MIXED ? [['humans', 'infected'], ['infected', 'humans']] : [['humans', 'infected'], ['infected', 'humans'], ['humans', 'humans'], ['infected', 'infected']];
+const pairs = process.env.PAIR ? [process.env.PAIR.split(',')] : process.env.MIXED ? [['humans', 'infected'], ['infected', 'humans']] : [['humans', 'infected'], ['infected', 'humans'], ['humans', 'humans'], ['infected', 'infected']];
 const tally = {};
 let totalTicks = 0, totalMs = 0;
 
