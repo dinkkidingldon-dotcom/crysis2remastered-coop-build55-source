@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">VIRIT</string>
+    <string name="title_activity_main">VIRIT</string>
+    <string name="package_name">com.virit.game</string>
+    <string name="custom_url_scheme">com.virit.game</string>
+</resources>

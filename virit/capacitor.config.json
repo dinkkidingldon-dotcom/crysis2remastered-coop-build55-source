@@ -1,0 +1,16 @@
+{
+  "appId": "com.virit.game",
+  "appName": "VIRIT",
+  "webDir": "www",
+  "backgroundColor": "#0b0a0e",
+  "android": {
+    "backgroundColor": "#0b0a0e",
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": false
+  },
+  "ios": {
+    "backgroundColor": "#0b0a0e",
+    "contentInset": "never",
+    "scrollEnabled": false
+  }
+}
