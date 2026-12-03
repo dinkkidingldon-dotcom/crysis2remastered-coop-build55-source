@@ -12,19 +12,30 @@ import { T } from '../map.js';
 import { getModel, decorModels, wreckModel, corpseModels } from './models.js';
 import { buildCity, cityMaterial, flatWalls } from './city.js';
 import { Particles, Tracers } from './fx.js';
+import { buildVirit } from './veins.js';
 import { U, withFow } from './shared.js';
 import { DEFS, env, hasModel, isAnimated, makeActor, makeBuilding, vehicleModel, propModel, PROPS, teamMaterial, actorHeight, ASSET_ROOT, measure } from './assets.js';
 
 const TAU = Math.PI * 2;
 const rgb = (h) => { const c = new THREE.Color(h); return [c.r, c.g, c.b]; };
 const tmpM = new THREE.Matrix4(), tmpM2 = new THREE.Matrix4(), tmpQ = new THREE.Quaternion(), tmpE = new THREE.Euler();
-const tmpV = new THREE.Vector3(), tmpS = new THREE.Vector3(), tmpC = new THREE.Color();
+const tmpV = new THREE.Vector3(), tmpS = new THREE.Vector3(), tmpC = new THREE.Color(), tmpN = new THREE.Vector3(), tmpQ2 = new THREE.Quaternion();
 const UP = new THREE.Vector3(0, 1, 0);
 
 // terrain: detail grain, decals (scorch marks), and the Weave drawn as glowing veins
 const terrainFrag = (fs, photo = false) => fs
+  .replace('#include <common>', '#include <common>\nfloat veinH = 0.0;')
+  .replace('#include <clearcoat_normal_fragment_begin>', `{
+      // painted veins stand out of the ground: bump from the screen-space slope of their height
+      vec2 dh = vec2(dFdx(veinH), dFdy(veinH));
+      vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition);
+      vec3 r1 = cross(sy, normal), r2 = cross(normal, sx);
+      float det = dot(sx, r1);
+      normal = normalize(abs(det) * normal - sign(det) * (dh.x * r1 + dh.y * r2));
+    }
+    #include <clearcoat_normal_fragment_begin>`)
   .replace('#include <map_fragment>', `#include <map_fragment>
-    float webGlow = 0.0, fieldGlow = 0.0, fieldEdge = 0.0;
+    float webGlow = 0.0, fieldGlow = 0.0, fieldEdge = 0.0; veinH = 0.0;
     {
       ${photo ? '' : `float d1 = texture2D(uDetail, vWorldXZ * 0.45).r;
       float d2 = texture2D(uDetail, vWorldXZ * 1.9).r;
@@ -46,6 +57,7 @@ const terrainFrag = (fs, photo = false) => fs
         diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.5, 0.42, 0.55), fhalo * 0.6);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.2, 0.03, 0.3), fvein * 0.92);
         fieldGlow = fvein * (0.25 + 0.5 * amt);
+        veinH += (fvein + fhalo * 0.35) * 0.045 * (0.3 + 0.7 * amt);
         float fe = abs(fld.r - 0.5);
         fieldEdge = (1.0 - smoothstep(0.0, fwidth(fld.r) * 1.6 + 0.004, fe)) * step(0.001, fld.r);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.5, 0.85, 0.3), fieldEdge * 0.5);
@@ -62,13 +74,15 @@ const terrainFrag = (fs, photo = false) => fs
         float core = smoothstep(0.8, 0.98, v) * wv;
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.11, 0.025, 0.09), halo * 0.75);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.3, 0.07, 0.36), core * 0.9);
-        webGlow = core * 0.45;` : `
+        webGlow = core * 0.45;
+        veinH += (core + halo * 0.4) * 0.04;` : `
         diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.38, 0.26, 0.42) + vec3(0.035, 0.0, 0.045), wv * 0.9);
         float halo = smoothstep(0.15, 0.4, v) * wv;
         float core = smoothstep(0.6, 0.95, v) * wv;
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.2, 0.04, 0.24), halo * 0.8);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.12, 0.55), core);
-        webGlow = core;`}
+        webGlow = core;
+        veinH += (core + halo * 0.4) * 0.04;`}
       }
     }`)
   .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
@@ -108,7 +122,7 @@ const groundFrag = (fs) => fs
       float bs = bg + bd + br + bm + bb + 1e-4;
       gW0 = vec4(bg, bd, br, bm) / bs; gW1 = bb / bs;
       vec3 col = cg * gW0.x + cd * gW0.y + cr * gW0.z + cm * gW0.w + cb * gW1;
-      col = mix(col, col * vec3(0.78, 0.66, 0.86), gW1);
+      col = mix(col, col * vec3(0.66, 0.6, 0.62), gW1);
       col *= 0.8 + texture2D(uDetail, vWorldXZ * 0.045).r * 0.4;
       vec4 mk = texture2D(uMark, (vWorldXZ - uSplatRect.xy) / uSplatRect.zw);
       col = mix(col, mk.rgb * 0.8, mk.a * gW0.z);
@@ -134,7 +148,7 @@ const groundFrag = (fs) => fs
     }`);
 
 // living ground under infected organs: an irregular, slightly domed membrane
-function organPadGeometry(size, seed) {
+function organPadGeometry(size, seed, ground = null) {
   const R = size * 0.56, rings = 6, segs = 40;
   const pos = [], uv = [], idx = [];
   const rim = (a) => 1 + 0.13 * Math.sin(a * 3 + seed * 5) + 0.08 * Math.sin(a * 7 + seed * 11) + 0.05 * Math.sin(a * 13 + seed * 3);
@@ -144,7 +158,7 @@ function organPadGeometry(size, seed) {
     for (let i = 0; i < segs; i++) {
       const a = (i / segs) * TAU, rr = R * t * rim(a);
       const x = Math.cos(a) * rr, z = Math.sin(a) * rr;
-      const y = 0.16 * (1 - t * t) - (r === rings ? 0.08 : 0) + 0.025 * Math.sin(x * 4.1 + z * 3.3 + seed);
+      const y = 0.16 * (1 - t * t) - (r === rings ? 0.08 : 0) + 0.025 * Math.sin(x * 4.1 + z * 3.3 + seed) + (ground ? ground(x, z) : 0);
       pos.push(x, y, z); uv.push(x * 0.45, z * 0.45);
     }
   }
@@ -328,7 +342,7 @@ export class Renderer {
     scene.add(sun, sun.target);
     this.sun = sun;
     // terrain
-    const terrain = new Terrain(world);
+    const terrain = new Terrain(world, this.quality === 'ultra' ? 4 : this.top ? 3 : 2);
     this.terrain = terrain;
     // green zones: R mask, G virit left (updated as fields are mined and regrow)
     this.fieldData = new Uint8Array(map.w * map.h * 4);
@@ -356,27 +370,28 @@ export class Renderer {
     const wn = this.waterN;
     wn.repeat.set(terrain.W / 3, terrain.H / 3);
     // water depth from the terrain heights: clear shallows, dark deep water, a wet shoreline
-    const WL = -0.4, DR = 4, dw = Math.ceil(terrain.W * DR), dh = Math.ceil(terrain.H * DR);
+    const WL = terrain.waterLevel, DR = 4, dw = Math.ceil(terrain.W * DR), dh = Math.ceil(terrain.H * DR);
     const dep = new Uint8Array(dw * dh);
     for (let j = 0; j < dh; j++) for (let i = 0; i < dw; i++) {
       const d = WL - terrain.heightAt(i / DR - BORDER, j / DR - BORDER);
-      dep[j * dw + i] = Math.max(0, Math.min(255, Math.round((d + 0.1) / 1.1 * 255)));
+      dep[j * dw + i] = Math.max(0, Math.min(255, Math.round((d + 0.1) / 0.5 * 255)));
     }
     const depTex = new THREE.DataTexture(dep, dw, dh, THREE.RedFormat, THREE.UnsignedByteType);
     depTex.magFilter = depTex.minFilter = THREE.LinearFilter;
     depTex.needsUpdate = true;
     this.waterDepth = depTex;
-    const wmat = withFow(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.06, metalness: 0.0, transparent: true, opacity: 1, normalMap: wn, normalScale: new THREE.Vector2(0.45, 0.45), envMapIntensity: 1.3 }), 'water', (fs) => fs
+    const wmat = withFow(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.1, metalness: 0.0, transparent: true, opacity: 1, normalMap: wn, normalScale: new THREE.Vector2(0.3, 0.3), envMapIntensity: 0.8 }), 'water', (fs) => fs
       .replace('#include <common>', '#include <common>\nuniform sampler2D uWDepth; uniform vec4 uWRect;')
       .replace('#include <map_fragment>', `#include <map_fragment>
-        float wd = texture2D(uWDepth, (vWorldXZ - uWRect.xy) / uWRect.zw).r * 1.1 - 0.1;
-        float deep = smoothstep(0.0, 0.7, wd);
-        diffuseColor.rgb = mix(vec3(0.20, 0.24, 0.18), vec3(0.025, 0.07, 0.085), deep);
-        diffuseColor.a = smoothstep(-0.02, 0.12, wd) * mix(0.55, 0.93, deep);`));
+        float wd = texture2D(uWDepth, (vWorldXZ - uWRect.xy) / uWRect.zw).r * 0.5 - 0.1;
+        float deep = smoothstep(0.0, 0.22, wd);
+        // murky, silty water: brown-green over the shallows, dark where it is deeper
+        diffuseColor.rgb = mix(vec3(0.16, 0.15, 0.1), vec3(0.035, 0.05, 0.045), deep);
+        diffuseColor.a = smoothstep(-0.01, 0.05, wd) * mix(0.55, 0.92, deep);`));
     const wsh = wmat.onBeforeCompile;
     wmat.onBeforeCompile = (sh, r) => { wsh(sh, r); sh.uniforms.uWDepth = { value: depTex }; sh.uniforms.uWRect = { value: new THREE.Vector4(-BORDER, -BORDER, dw / DR, dh / DR) }; };
     const water = new THREE.Mesh(new THREE.PlaneGeometry(terrain.W, terrain.H).rotateX(-Math.PI / 2), wmat);
-    water.position.set(terrain.W / 2 - BORDER, -0.4, terrain.H / 2 - BORDER);
+    water.position.set(terrain.W / 2 - BORDER, WL, terrain.H / 2 - BORDER);
     water.receiveShadow = true;
     scene.add(water);
     this.water = water;
@@ -384,6 +399,9 @@ export class Renderer {
     // the city: ruined blocks on the map and past its edge
     this.cityMat = cityMaterial(env.walls || flatWalls());
     this.cityMeshes = buildCity(scene, [...map.structures, ...terrain.outer], (x, z) => terrain.heightAt(x, z), this.cityMat);
+    // virit in relief on the green zones: raised veins and crystal clusters
+    this.virit = buildVirit(world, terrain, this.quality);
+    scene.add(this.virit.group);
     // fog of war, Weave and decal textures
     const n = map.w * map.h;
     this.fowData = new Uint8Array(n).fill(world.viewer < 0 ? 255 : 20);
@@ -500,6 +518,7 @@ export class Renderer {
     this.smokers = [];
     this.timers = [];
     this.lastPos = new Map();
+    this.tilt = new Map();
     // ghost
     this.ghostObj = null;
     this.ghostKind = null;
@@ -561,15 +580,40 @@ export class Renderer {
   updateCamera() {
     const t = this.target;
     const sx = (Math.random() - 0.5) * this.shake * 0.04, sz = (Math.random() - 0.5) * this.shake * 0.04;
-    this.camera.position.set(t.x + sx, this.dist * Math.sin(this.pitch), t.z + this.dist * Math.cos(this.pitch) + sz);
-    this.camera.lookAt(t.x + sx, 0, t.z + sz);
+    // look at the ground under the view centre, averaged so terraces and craters don't jolt it
+    let gy = 0;
+    if (this.terrain) {
+      for (const [dx, dz] of [[0, 0], [-3, 0], [3, 0], [0, -3], [0, 3]]) gy += this.terrain.heightAt(t.x + dx, t.z + dz);
+      gy /= 5;
+    }
+    this.camY = gy;
+    this.camera.position.set(t.x + sx, gy + this.dist * Math.sin(this.pitch), t.z + this.dist * Math.cos(this.pitch) + sz);
+    this.camera.lookAt(t.x + sx, gy, t.z + sz);
     this.camera.updateMatrixWorld();
   }
   ground(sx, sy, out = new THREE.Vector3()) {
     const ndc = new THREE.Vector2((sx / this.w) * 2 - 1, -(sy / this.h) * 2 + 1);
     this.raycaster.setFromCamera(ndc, this.camera);
-    const hit = this.raycaster.ray.intersectPlane(this.groundPlane, out);
-    return hit || out.set(this.target.x, 0, this.target.z);
+    const ray = this.raycaster.ray, tr = this.terrain;
+    if (!tr || ray.direction.y > -1e-4) {
+      const hit = ray.intersectPlane(this.groundPlane, out);
+      return hit || out.set(this.target.x, 0, this.target.z);
+    }
+    // march along the ray through the band of heights, then refine the crossing
+    const o = ray.origin, d = ray.direction;
+    const f = (t) => o.y + d.y * t - tr.heightAt(o.x + d.x * t, o.z + d.z * t);
+    let a = Math.max(0, (tr.maxH + 0.1 - o.y) / d.y);
+    const end = (tr.minH - 0.1 - o.y) / d.y;
+    for (let t = a + 0.15; t <= end + 0.15; t += 0.15) {
+      const ft = f(t);
+      if (ft <= 0) {
+        let lo = a, hi = t;
+        for (let i = 0; i < 10; i++) { const m = (lo + hi) / 2; if (f(m) > 0) lo = m; else hi = m; }
+        return ray.at(hi, out);
+      }
+      a = t;
+    }
+    return ray.at(end, out);
   }
   screenToWorld(sx, sy) {
     const p = this.ground(sx, sy);
@@ -1034,6 +1078,14 @@ export class Renderer {
       if (def.air) { Y += def.air + Math.sin(t * 1.7 + u.anim) * 0.06; lean = moving ? -0.16 : 0; }
       tmpE.set(0, -u.angle, lean, 'YXZ');
       tmpQ.setFromEuler(tmpE);
+      if (def.vehicle && !def.air) {
+        // vehicles settle onto the slope under them (eased, so they rock over crater rims)
+        let nrm = this.tilt.get(u.id);
+        if (!nrm) { nrm = this.terrain.normalAt(X, Z, new THREE.Vector3()); this.tilt.set(u.id, nrm); }
+        this.terrain.normalAt(X, Z, tmpN);
+        nrm.lerp(tmpN, Math.min(1, dt * 6)).normalize();
+        tmpQ.premultiply(tmpQ2.setFromUnitVectors(UP, nrm));
+      }
       tmpM.compose(tmpV.set(X, Y, Z), tmpQ, tmpS.set(scl, scl, scl));
       if (B.body) { B.body.push(tmpM); B.glow?.push(tmpM); }
       for (const x of B.parts) x.push(tmpM);
@@ -1049,6 +1101,7 @@ export class Renderer {
       if (u.carry > 0 && Math.random() < dt * 3) this.fxAdd.spawn(X, Y + 0.45, Z, 0, 0.3, 0, 0.5, 0.1, 0, 1.0, 0.5, 1.6, 1, 1, 0);
     }
     for (const id of this.lastPos.keys()) if (!seen.has(id)) this.lastPos.delete(id);
+    for (const id of this.tilt.keys()) if (!seen.has(id)) this.tilt.delete(id);
     all((x) => x.end());
     // units that are gone: play the death, then lie as the corpse (see syncCorpses) or sink away
     for (const [id, a] of this.actors) {
@@ -1163,7 +1216,8 @@ export class Renderer {
       if (infected) {
         // living ground under organs (the old procedural base)
         if (this.fleshMat) {
-          const pad = mk(organPadGeometry(b.size, b.id * 0.37), this.fleshMat, false);
+          // the membrane drapes over the ground below the building
+          const pad = mk(organPadGeometry(b.size, b.id * 0.37, (x, z) => Math.min(0, this.terrain.heightAt(X + x, Z + z) - y + 0.06)), this.fleshMat, false);
           pad.receiveShadow = true;
           pad.position.y = -0.06;
           g.add(pad);
@@ -1174,12 +1228,15 @@ export class Renderer {
       } else if (this.padMat) {
         // concrete foundation slab, sunk into uneven ground
         const s = b.size * 0.98;
-        const pg = new THREE.BoxGeometry(s, 0.5, s);
+        let low = y;
+        for (const [dx, dz] of [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5], [0, -0.5], [0, 0.5], [-0.5, 0], [0.5, 0]]) low = Math.min(low, this.terrain.heightAt(X + dx * s, Z + dz * s));
+        const depth = 0.45 + (y - low);
+        const pg = new THREE.BoxGeometry(s, depth, s);
         const uv = pg.attributes.uv;
         for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * s * 0.35, uv.getY(i) * s * 0.35);
         const pad = mk(pg, this.padMat, false);
         pad.receiveShadow = true;
-        pad.position.y = -0.2;
+        pad.position.y = 0.05 - depth / 2;
         g.add(pad);
       }
     } else {
@@ -1482,8 +1539,10 @@ export class Renderer {
     // the sun and its shadow box follow the view
     const t = this.target;
     const span = this.dist * 1.15;
-    this.sun.position.set(t.x - 14, 26, t.z - 6);
-    this.sun.target.position.set(t.x, 0, t.z + 2);
+    // a lowish sun so slopes, terraces and craters read in light and shade
+    const cy = this.camY || 0;
+    this.sun.position.set(t.x - 19, cy + 19, t.z - 9);
+    this.sun.target.position.set(t.x, cy, t.z + 2);
     const sc = this.sun.shadow.camera;
     sc.left = -span; sc.right = span; sc.top = span; sc.bottom = -span; sc.near = 1; sc.far = 80;
     sc.updateProjectionMatrix();

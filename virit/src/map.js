@@ -145,13 +145,14 @@ function makeStructure(lot, rnd, tall) {
   return { ...lot, floors, style: Math.floor(rnd() * 3), ruin, seed: Math.floor(rnd() * 1e6) };
 }
 
-export function generateMap({ seed = 1, size = 64, players = 2 } = {}) {
+export function generateMap({ seed = 1, size = 64, players = 2, land = 'hills' } = {}) {
   const n = Math.round(size / BLOCK) * BLOCK;
   const rand = mulberry32(seed);
   const { fbm } = makeNoise(rand);
   const map = new GameMap(n);
   map.city = true;
   map.seed = seed;
+  map.land = land;
   const c = (n - 1) / 2;
   const plan = streetPlan(n);
   const idx = (x, y) => y * n + x;
@@ -174,6 +175,8 @@ export function generateMap({ seed = 1, size = 64, players = 2 } = {}) {
     }
   };
   const Rb = Math.round(n * 0.14);
+  map.corners = corners;
+  map.baseR = Rb;
   for (const cc of corners) disk(cc.x, cc.y, Rb, (x, y) => { zone[idx(x, y)] = 1; });
 
   // 4. Parks: the green zones. A home park beside each base, one on the middle of each edge,

@@ -1,12 +1,13 @@
-// Terrain: a levelled city. The ground under the playable map is painted from the game map
-// (asphalt streets, paved sidewalks, dirt lots, cleared base squares, green parks where virit
-// grows); the street grid runs on past the edge of the map so the city has no border.
+// Terrain: the city on its relief (see relief.js). The ground under the playable map is painted
+// from the game map (asphalt streets, paved sidewalks, dirt lots, cleared base squares, green
+// parks where virit grows); the street grid runs on past the edge of the map so the city has no
+// border. Building lots are cut into level terraces, the green zones swell into lumpy mounds.
 import * as THREE from 'three';
 import { T, streetPlan, borderStructures } from '../map.js';
+import { makeRelief } from '../relief.js';
 import { mulberry32, makeNoise, smoothstep, clamp } from '../rng.js';
 
 export const BORDER = 9;      // tiles of scenery around the playable map
-const RES = 2;                // height samples per tile
 const PX = 8;                 // ground texture pixels per tile
 const MPX = 16;               // road-marking texture pixels per tile
 
@@ -36,12 +37,18 @@ function blur(src, w, h, passes) {
 const G = { ROAD: 1, PAVE: 2, LOT: 3, BASE: 4, PARK: 5, BUILDING: 6 };
 
 export class Terrain {
-  constructor(world) {
+  // res: height samples per tile (more on better graphics)
+  constructor(world, res = 2) {
     const map = world.map;
     this.map = map;
+    const RES = res;
+    this.RES = RES;
     const rand = mulberry32((map.seed || world.seed) ^ 0x51ed27);
     const { fbm } = makeNoise(rand);
     this.fbm = fbm;
+    const relief = makeRelief(map);
+    this.relief = relief;
+    this.land = relief.land;
     const W = map.w + BORDER * 2, H = map.h + BORDER * 2;
     this.W = W; this.H = H;
     const plan = streetPlan(map.w);
@@ -49,15 +56,13 @@ export class Terrain {
     // scenery buildings past the edge, and a footprint mask of every building
     this.outer = borderStructures(map, BORDER);
     const kind = new Uint8Array(W * H);
-    const base = new Float32Array(W * H), water = new Float32Array(W * H), green = new Float32Array(W * H);
+    const green = new Float32Array(W * H);
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const i = y * W + x, mx = x - BORDER, my = y - BORDER;
       const street = plan.at(mx) || plan.at(my);
       if (map.inside(mx, my)) {
         const j = my * map.w + mx;
         const t = map.terrain[j];
-        base[i] = map.height[j];
-        water[i] = t === T.WATER ? 1 : 0;
         if (map.fieldId[j] >= 0) { kind[i] = G.PARK; green[i] = 1; }
         else if (t === T.ROAD) kind[i] = G.ROAD;
         else if (t === T.PAVE) kind[i] = G.PAVE;
@@ -65,23 +70,18 @@ export class Terrain {
         else if (t === T.LOT) kind[i] = G.LOT;
         else kind[i] = street ? G.ROAD : G.BASE;
         if (t === T.GROUND && map.fieldId[j] < 0) kind[i] = G.BASE;
-      } else {
-        base[i] = 0.5;
-        kind[i] = street ? G.ROAD : G.PAVE;
-      }
+      } else kind[i] = street ? G.ROAD : G.PAVE;
     }
-    for (const s of [...map.structures, ...this.outer]) {
+    const structs = [...map.structures, ...this.outer];
+    for (const s of structs) {
       for (let y = s.y0; y <= s.y1; y++) for (let x = s.x0; x <= s.x1; x++) {
         const gx = x + BORDER, gy = y + BORDER;
         if (gx >= 0 && gy >= 0 && gx < W && gy < H) kind[gy * W + gx] = G.BUILDING;
       }
     }
     this.kind = kind;
-    this.hasWater = water.some((v) => v > 0);
-    blur(water, W, H, 2);
-    blur(base, W, H, 1);
     blur(green, W, H, 1);
-    this.fields = { water, base, green };
+    this.fields = { green };
 
     // height samples (corners of a RES-per-tile grid)
     const GW = W * RES + 1, GH = H * RES + 1;
@@ -94,14 +94,48 @@ export class Terrain {
       return f[i] * (1 - ax) * (1 - ay) + f[i + 1] * ax * (1 - ay) + f[i + W] * (1 - ax) * ay + f[i + W + 1] * ax * ay;
     };
     this.sample = sample;
+    const water = relief.water;
     for (let gy = 0; gy < GH; gy++) for (let gx = 0; gx < GW; gx++) {
-      const fx = gx / RES, fy = gy / RES;
-      let h = (sample(base, fx, fy) - 0.5) * 0.5;
-      h -= smoothstep(0.2, 0.7, sample(water, fx, fy)) * 0.95;
-      h += (fbm(fx * 0.9 + 40, fy * 0.9, 2) - 0.5) * 0.03;
+      const fx = gx / RES, fy = gy / RES, X = fx - BORDER, Z = fy - BORDER;
+      let h = relief.height(X, Z);
+      // green zones: virit swells the ground into lumpy mounds, always above the water
+      const g = sample(green, fx, fy);
+      if (g > 0.01) {
+        const m = smoothstep(0.1, 0.85, g);
+        h += m * (0.12 + 0.3 * smoothstep(0.35, 0.75, fbm(X * 0.55 + 3, Z * 0.55 - 8, 3)));
+        if (water != null) h = Math.max(h, h + (water + 0.12 - h) * m);
+      }
       hgt[gy * GW + gx] = h;
     }
+    // every building stands on a level terrace cut into the slope
+    const wBest = new Float32Array(GW * GH), lBest = new Float32Array(GW * GH);
+    for (const s of structs) {
+      const ax = (s.x0 + BORDER) * RES, bx = (s.x1 + 1 + BORDER) * RES, az = (s.y0 + BORDER) * RES, bz = (s.y1 + 1 + BORDER) * RES;
+      if (bx < 0 || bz < 0 || ax >= GW || az >= GH) continue;
+      let sum = 0, cnt = 0, lo = Infinity;
+      for (let gy = Math.max(0, az); gy <= Math.min(GH - 1, bz); gy++) for (let gx = Math.max(0, ax); gx <= Math.min(GW - 1, bx); gx++) {
+        const v = hgt[gy * GW + gx]; sum += v; cnt++; lo = Math.min(lo, v);
+      }
+      if (!cnt) continue;
+      const level = (sum / cnt) * 0.6 + lo * 0.4;
+      const m = RES; // one tile of embankment around the lot
+      for (let gy = Math.max(0, az - m); gy <= Math.min(GH - 1, bz + m); gy++) for (let gx = Math.max(0, ax - m); gx <= Math.min(GW - 1, bx + m); gx++) {
+        const dx = Math.max(ax - gx, 0, gx - bx) / RES, dz = Math.max(az - gy, 0, gy - bz) / RES;
+        const w = 1 - smoothstep(0, 1, Math.hypot(dx, dz));
+        const i = gy * GW + gx;
+        if (w > wBest[i]) { wBest[i] = w; lBest[i] = level; }
+      }
+    }
+    let minH = Infinity, maxH = -Infinity;
+    for (let i = 0; i < hgt.length; i++) {
+      if (wBest[i] > 0) hgt[i] += (lBest[i] - hgt[i]) * wBest[i];
+      minH = Math.min(minH, hgt[i]); maxH = Math.max(maxH, hgt[i]);
+    }
+    this.minH = minH; this.maxH = maxH;
     this.hgt = hgt;
+    // water only where the ground dips under the water line
+    this.waterLevel = water;
+    this.hasWater = water != null && minH < water - 0.02;
     this.buildMesh();
     this.buildTexture();
   }
@@ -113,6 +147,7 @@ export class Terrain {
 
   // height at world coordinates in tiles (playable area origin at 0,0)
   heightAt(X, Z) {
+    const RES = this.RES;
     const gx = clamp((X + BORDER) * RES, 0, this.GW - 1.001), gy = clamp((Z + BORDER) * RES, 0, this.GH - 1.001);
     const x0 = Math.floor(gx), y0 = Math.floor(gy), ax = gx - x0, ay = gy - y0;
     const i = y0 * this.GW + x0, h = this.hgt;
@@ -130,16 +165,34 @@ export class Terrain {
     this.geo = geo;
   }
 
+  // steepness (rise per tile) at world coordinates in tiles
+  slopeAt(X, Z) {
+    const e = 0.35;
+    const dx = this.heightAt(X + e, Z) - this.heightAt(X - e, Z), dz = this.heightAt(X, Z + e) - this.heightAt(X, Z - e);
+    return Math.hypot(dx, dz) / (2 * e);
+  }
+
+  // ground normal at world coordinates in tiles
+  normalAt(X, Z, out) {
+    const e = 0.4;
+    const dx = this.heightAt(X + e, Z) - this.heightAt(X - e, Z), dz = this.heightAt(X, Z + e) - this.heightAt(X, Z - e);
+    return out.set(-dx / (2 * e), 1, -dz / (2 * e)).normalize();
+  }
+
   // ground mix at a point: [dirt, asphalt, pavement, burnt]; grass fills the rest
   mixAt(fx, fy) {
     const X = fx - BORDER, Z = fy - BORDER;
-    const k = this.kindAt(X, Z), fbm = this.fbm;
+    const k = this.kindAt(X, Z), fbm = this.fbm, land = this.land;
     const n1 = fbm(fx * 0.12, fy * 0.12, 4), n2 = fbm(fx * 0.5 + 9, fy * 0.5, 3), n3 = fbm(fx * 1.7 + 3, fy * 1.7 + 5, 2);
+    const green = land.green || 0, ash = land.ash || 0;
     let d = 0, a = 0, p = 0, b = 0;
     if (k === G.ROAD) { a = 1; d = smoothstep(0.66, 0.8, n3) * 0.5; }
     else if (k === G.PAVE || k === G.BUILDING) { p = 1; d = smoothstep(0.68, 0.82, n3) * 0.6; }
-    else if (k === G.LOT) { d = 0.55 + 0.4 * smoothstep(0.35, 0.6, n2); p = smoothstep(0.62, 0.75, n3) * 0.4; }
-    else if (k === G.BASE) {
+    else if (k === G.LOT) {
+      // overgrown regions let the grass take the empty lots back
+      d = (0.55 + 0.4 * smoothstep(0.35, 0.6, n2)) * (1 - green * 0.55 * smoothstep(0.3, 0.6, n1));
+      p = smoothstep(0.62, 0.75, n3) * 0.4;
+    } else if (k === G.BASE) {
       // cleared ground: old paving and asphalt broken up by dirt
       const street = this.plan.at(Math.floor(X)) || this.plan.at(Math.floor(Z));
       d = 0.25 + 0.55 * smoothstep(0.45, 0.7, n2);
@@ -148,9 +201,21 @@ export class Terrain {
       // park: grass with worn dirt paths near its edge
       d = smoothstep(0.9, 0.35, this.sample(this.fields.green, fx, fy)) * 0.55 + smoothstep(0.62, 0.78, n2) * 0.25;
     }
-    // shell craters and burnt patches all over the city
-    const war = smoothstep(0.7, 0.82, fbm(fx * 0.31 + 17, fy * 0.31 + 4, 3));
+    // slopes and embankments: bare earth shows through
+    const slope = this.slopeAt(X, Z);
+    const steep = smoothstep(0.32, 0.75, slope) * (k === G.ROAD ? 0.35 : k === G.PAVE ? 0.6 : 0.9);
+    if (steep > 0) { a *= 1 - steep; p *= 1 - steep; d = d + (1 - d) * steep * (0.55 + 0.45 * n3); }
+    // shores: mud around and under the water
+    const wl = this.relief.water;
+    if (wl != null && k !== G.ROAD) {
+      const wet = 1 - smoothstep(wl - 0.02, wl + 0.18, this.heightAt(X, Z));
+      a *= 1 - wet; p *= 1 - wet; d = d + (1 - d) * wet * 0.85;
+    }
+    // shell craters and burnt patches all over the city; ash plains are scorched end to end
+    const war = smoothstep(0.7 - ash * 0.16, 0.82 - ash * 0.12, fbm(fx * 0.31 + 17, fy * 0.31 + 4, 3));
     b = war * (k === G.PARK ? 0.4 : 0.75);
+    const cr = this.relief.craterAt(X, Z)[1];
+    if (cr > 0) { b = Math.max(b, cr * (0.55 + 0.3 * n3)); d = Math.max(d, cr * 0.6); a *= 1 - cr; p *= 1 - cr; }
     const s = d + a + p;
     if (s > 1) { d /= s; a /= s; p /= s; }
     const keep = 1 - b;
@@ -174,7 +239,11 @@ export class Terrain {
       const gg = Math.max(0, 1 - dd - aa - pp - bb);
       const n = this.fbm(fx * 0.4, fy * 0.4, 2);
       const g = mix3(PAL.grass, PAL.lush, n);
-      const c = [0, 1, 2].map((k) => g[k] * gg + PAL.dirt[k] * dd + PAL.asphalt[k] * aa + PAL.pave[k] * pp + PAL.scorched[k] * bb);
+      // hillshade: light from the north-west so the relief reads on the minimap
+      const X = fx - BORDER, Z = fy - BORDER;
+      const hx = this.heightAt(X + 0.5, Z) - this.heightAt(X - 0.5, Z), hz = this.heightAt(X, Z + 0.5) - this.heightAt(X, Z - 0.5);
+      const shade = clamp(1 - (hx + hz) * 0.45, 0.72, 1.25);
+      const c = [0, 1, 2].map((k) => (g[k] * gg + PAL.dirt[k] * dd + PAL.asphalt[k] * aa + PAL.pave[k] * pp + PAL.scorched[k] * bb) * shade);
       const i = (cy * CW + cx) * 3;
       grid[i] = c[0]; grid[i + 1] = c[1]; grid[i + 2] = c[2];
     }
@@ -315,6 +384,13 @@ export class Terrain {
       const X = mx + 0.5 + (rand() - 0.5) * 0.5, Z = my + 0.5 + (rand() - 0.5) * 0.5;
       const h = this.heightAt(X, Z);
       const r = rand();
+      // embankments and crater rims collect rocks; wet ground grows scrub and dead trees
+      if (k !== G.ROAD && k !== G.PARK) {
+        const sl = this.slopeAt(X, Z), cr = this.relief.craterAt(X, Z)[1], wl = this.relief.water;
+        if (sl > 0.42 && r < 0.14) { items.boulder.push([X, h - 0.06, Z, rand() * 6.28, 0.22 + rand() * 0.3]); continue; }
+        if (cr > 0.15 && cr < 0.75 && r < 0.12) { items.boulder.push([X, h - 0.05, Z, rand() * 6.28, 0.18 + rand() * 0.22]); continue; }
+        if (wl != null && h < wl + 0.2 && h > wl - 0.05 && r < 0.1) { (r < 0.03 ? items.deadtree : items.bush).push([X, h - 0.04, Z, rand() * 6.28, 0.45 + rand() * 0.4]); continue; }
+      }
       if (k === G.ROAD) {
         // cars stand in a lane, along the street
         const vx = plan.at(mx), vz = plan.at(my);
@@ -331,7 +407,7 @@ export class Terrain {
       } else if (k === G.LOT || k === G.BASE) {
         if (r < 0.04) items.ruin.push([X, h, Z, rand() * 6.28, 0.7 + rand() * 0.4]);
         else if (r < 0.065) items.boulder.push([X, h - 0.05, Z, rand() * 6.28, 0.2 + rand() * 0.2]);
-        else if (r < 0.08 && k === G.LOT) items.bush.push([X, h, Z, rand() * 6.28, 0.4 + rand() * 0.4]);
+        else if (r < 0.08 + (this.land.green || 0) * 0.07 && k === G.LOT) items.bush.push([X, h, Z, rand() * 6.28, 0.4 + rand() * 0.4]);
       } else if (k === G.PARK) {
         if (r < 0.03) items.bush.push([X, h, Z, rand() * 6.28, 0.45 + rand() * 0.45]);
         else if (r < 0.04) items.deadtree.push([X, h - 0.05, Z, rand() * 6.28, 0.6 + rand() * 0.4]);

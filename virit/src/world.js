@@ -102,7 +102,7 @@ export class World {
   constructor(opts) {
     this.seed = (opts.seed >>> 0) || 1;
     this.rand = mulberry32(this.seed ^ 0x9e3779b9);
-    const { map, starts, fields } = generateMap({ seed: this.seed, size: opts.size || 64, players: opts.players.length });
+    const { map, starts, fields } = generateMap({ seed: this.seed, size: opts.size || 64, players: opts.players.length, land: opts.land });
     this.map = map;
     this.pf = new PathFinder(map);
     this.fields = fields;

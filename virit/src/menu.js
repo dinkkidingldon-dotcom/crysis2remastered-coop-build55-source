@@ -10,18 +10,18 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 
 // x, y in map units (the map is 16:9, x in 0..16, y in 0..9)
 export const REGIONS = [
-  { id: 'north', own: 'humans', x: 4.6, y: 1.9, size: 'medium', threat: 1, rich: 1 },
-  { id: 'steel', own: 'humans', x: 2.7, y: 3.7, size: 'small', threat: 1, rich: 0 },
-  { id: 'eastdome', own: 'humans', x: 9.9, y: 1.6, size: 'medium', threat: 1, rich: 1 },
-  { id: 'frontier', own: 'humans', x: 12.9, y: 2.8, size: 'small', threat: 2, rich: 1 },
-  { id: 'rust', own: 'contested', x: 6.9, y: 3.4, size: 'medium', threat: 2, rich: 1 },
-  { id: 'ash', own: 'contested', x: 9.3, y: 4.3, size: 'large', threat: 2, rich: 1 },
-  { id: 'green', own: 'contested', x: 4.9, y: 5.4, size: 'medium', threat: 2, rich: 2 },
-  { id: 'ford', own: 'contested', x: 11.9, y: 5.1, size: 'medium', threat: 2, rich: 1 },
-  { id: 'harbor', own: 'infected', x: 2.4, y: 6.6, size: 'medium', threat: 3, rich: 1 },
-  { id: 'swamps', own: 'infected', x: 7.4, y: 6.8, size: 'large', threat: 3, rich: 2 },
-  { id: 'hive', own: 'infected', x: 10.3, y: 7.4, size: 'small', threat: 3, rich: 1 },
-  { id: 'crater', own: 'aliens', x: 13.7, y: 6.7, size: 'large', threat: 3, rich: 2, locked: true },
+  { id: 'north', own: 'humans', x: 4.6, y: 1.9, size: 'medium', threat: 1, rich: 1, land: 'plateau' },
+  { id: 'steel', own: 'humans', x: 2.7, y: 3.7, size: 'small', threat: 1, rich: 0, land: 'plateau' },
+  { id: 'eastdome', own: 'humans', x: 9.9, y: 1.6, size: 'medium', threat: 1, rich: 1, land: 'ridge' },
+  { id: 'frontier', own: 'humans', x: 12.9, y: 2.8, size: 'small', threat: 2, rich: 1, land: 'hills' },
+  { id: 'rust', own: 'contested', x: 6.9, y: 3.4, size: 'medium', threat: 2, rich: 1, land: 'hills' },
+  { id: 'ash', own: 'contested', x: 9.3, y: 4.3, size: 'large', threat: 2, rich: 1, land: 'plain' },
+  { id: 'green', own: 'contested', x: 4.9, y: 5.4, size: 'medium', threat: 2, rich: 2, land: 'valley' },
+  { id: 'ford', own: 'contested', x: 11.9, y: 5.1, size: 'medium', threat: 2, rich: 1, land: 'ford' },
+  { id: 'harbor', own: 'infected', x: 2.4, y: 6.6, size: 'medium', threat: 3, rich: 1, land: 'lowland' },
+  { id: 'swamps', own: 'infected', x: 7.4, y: 6.8, size: 'large', threat: 3, rich: 2, land: 'swamp' },
+  { id: 'hive', own: 'infected', x: 10.3, y: 7.4, size: 'small', threat: 3, rich: 1, land: 'hive' },
+  { id: 'crater', own: 'aliens', x: 13.7, y: 6.7, size: 'large', threat: 3, rich: 2, locked: true, land: 'plain' },
 ];
 const OWN_RGB = { humans: [227, 163, 59], infected: [160, 96, 236], contested: [214, 86, 70], aliens: [63, 208, 201] };
 export const RICH_K = [0.8, 1, 1.25];
@@ -346,7 +346,7 @@ export class Menu {
       <span class="own">${t('m_own_' + r.own)}</span>
       <h3>${esc(t('r_' + r.id))}</h3>
       <p>${esc(t('rd_' + r.id))}</p>
-      <dl><div><dt>${t('mapSize')}</dt><dd>${t(r.size)}</dd></div><div><dt>${t('m_threat')}</dt><dd class="stars">${stars}</dd></div><div><dt>${t('virit')}</dt><dd>${t('m_rich')[r.rich]}</dd></div></dl>`;
+      <dl><div><dt>${t('mapSize')}</dt><dd>${t(r.size)}</dd></div><div><dt>${t('m_land')}</dt><dd>${t('land_' + (r.land || 'hills'))}</dd></div><div><dt>${t('m_threat')}</dt><dd class="stars">${stars}</dd></div><div><dt>${t('virit')}</dt><dd>${t('m_rich')[r.rich]}</dd></div></dl>`;
     const play = this.root.querySelector('#btnPlay');
     play.classList.toggle('off', !!r.locked);
     play.textContent = r.locked ? t('m_phase2') : t('play');

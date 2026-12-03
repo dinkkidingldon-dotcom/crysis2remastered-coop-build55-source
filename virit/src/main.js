@@ -291,7 +291,7 @@ class Game {
     for (let i = 0; i < s.opponents; i++) players.push({ faction: i % 2 === 0 ? other : s.faction, ai: s.difficulty });
     const seed = (Math.random() * 4294967295) >>> 0;
     const reg = REGIONS.find((r) => r.id === s.region && !r.locked) || REGIONS[4];
-    const w = new World({ seed, size: MAP_SIZES[reg.size] || MAP_SIZES.medium, rich: RICH_K[reg.rich], players, viewer: 0 });
+    const w = new World({ seed, size: MAP_SIZES[reg.size] || MAP_SIZES.medium, rich: RICH_K[reg.rich], land: reg.land, players, viewer: 0 });
     w.ais = w.players.filter((p) => p.ai).map((p) => new AI(w, p.id, p.ai));
     this.world = w;
     this.sel = [];
