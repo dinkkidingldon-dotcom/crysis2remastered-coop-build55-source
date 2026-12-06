@@ -12,9 +12,11 @@
 !/Tests/**/*.csproj
 .vs/
 .idea/
-# models and textures copied in from ../virit/public by the setup menu
-/Assets/StreamingAssets/virit/
-/Assets/StreamingAssets/virit.meta
+# models and credits copied in from ../virit/public by VIRIT > Setup project
+/Assets/Virit/Resources/Models/
+/Assets/Virit/Resources/Models.meta
+/Assets/Virit/Resources/credits.json
+/Assets/Virit/Resources/credits.json.meta
 # test build output
 /Tests/**/bin/
 /Tests/**/obj/

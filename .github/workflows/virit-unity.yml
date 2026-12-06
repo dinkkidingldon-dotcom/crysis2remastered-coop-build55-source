@@ -1,0 +1,72 @@
+name: VIRIT Unity
+
+on:
+  push:
+    paths: ['unity/**', 'virit/public/models/**', '.github/workflows/virit-unity.yml']
+  pull_request:
+    paths: ['unity/**', '.github/workflows/virit-unity.yml']
+  workflow_dispatch:
+
+jobs:
+  # the C# simulation against the JS reference, and a compile check of the game scripts
+  core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - run: dotnet test unity/Tests/Virit.Core.Tests
+      - run: dotnet build unity/Tests/Virit.Game.Compile
+
+  # an Android APK built by Unity (GameCI). Runs only once the repository has the secrets
+  # UNITY_LICENSE, UNITY_EMAIL and UNITY_PASSWORD (Settings > Secrets and variables > Actions).
+  android:
+    needs: core
+    runs-on: ubuntu-latest
+    env:
+      HAS_LICENSE: ${{ secrets.UNITY_LICENSE != '' }}
+    steps:
+      - if: env.HAS_LICENSE != 'true'
+        run: echo "::notice::No UNITY_LICENSE secret, the Unity build is skipped."
+      - if: env.HAS_LICENSE == 'true'
+        uses: jlumbroso/free-disk-space@v1.3.1
+        with:
+          android: false
+      - if: env.HAS_LICENSE == 'true'
+        uses: actions/checkout@v4
+      - if: env.HAS_LICENSE == 'true'
+        uses: actions/cache@v4
+        with:
+          path: unity/Library
+          key: unity-library-android-${{ hashFiles('unity/Packages/manifest.json', 'unity/ProjectSettings/ProjectVersion.txt') }}
+          restore-keys: unity-library-android-
+      # first pass: add the meshopt package, make the scene, set the player settings
+      - if: env.HAS_LICENSE == 'true'
+        uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          projectPath: unity
+          targetPlatform: Android
+          buildMethod: Virit.EditorTools.ViritSetup.Setup
+          allowDirtyBuild: true
+      # second pass: copy the models in (now decodable) and build the APK
+      - if: env.HAS_LICENSE == 'true'
+        uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          projectPath: unity
+          targetPlatform: Android
+          buildMethod: Virit.EditorTools.ViritSetup.BuildAndroid
+          allowDirtyBuild: true
+      - if: env.HAS_LICENSE == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: virit-unity-apk
+          path: unity/Builds/Android/virit.apk

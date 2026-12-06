@@ -1,0 +1,19 @@
+{
+    "name": "Virit.Editor",
+    "rootNamespace": "Virit.EditorTools",
+    "references": [
+        "Virit.Core",
+        "Virit.Game"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": false,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}
