@@ -1,0 +1,20 @@
+# Unity
+/Library/
+/Temp/
+/Obj/
+/Logs/
+/UserSettings/
+/Build/
+/Builds/
+/MemoryCaptures/
+*.csproj
+*.sln
+!/Tests/**/*.csproj
+.vs/
+.idea/
+# models and textures copied in from ../virit/public by the setup menu
+/Assets/StreamingAssets/virit/
+/Assets/StreamingAssets/virit.meta
+# test build output
+/Tests/**/bin/
+/Tests/**/obj/
