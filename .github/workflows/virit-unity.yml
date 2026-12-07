@@ -19,6 +19,26 @@ jobs:
       - run: dotnet test unity/Tests/Virit.Core.Tests
       - run: dotnet build unity/Tests/Virit.Game.Compile
 
+  # the game and editor scripts against the real Unity 6 assemblies (taken out of the public GameCI
+  # editor image; no licence needed), and a run of the engine-free parts: ground, ruins and virit
+  # geometry on every region, strings, minutes of AI play
+  unity6:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - uses: actions/cache@v4
+        id: managed
+        with:
+          path: unity/Tests/.unity-managed
+          key: unity-managed-${{ hashFiles('unity/ProjectSettings/ProjectVersion.txt') }}
+      - if: steps.managed.outputs.cache-hit != 'true'
+        run: unity/Tests/fetch-unity-managed.sh
+      - run: dotnet build unity/Tests/Virit.Editor.Compile -p:UnityManaged=$PWD/unity/Tests/.unity-managed
+      - run: dotnet run --project unity/Tests/Virit.Game.Check -p:UnityManaged=$PWD/unity/Tests/.unity-managed
+
   # an Android APK built by Unity (GameCI). Runs only once the repository has the secrets
   # UNITY_LICENSE, UNITY_EMAIL and UNITY_PASSWORD (Settings > Secrets and variables > Actions).
   android:

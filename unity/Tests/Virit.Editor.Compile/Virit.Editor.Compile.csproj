@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Compiles the editor scripts (setup and build menus) against the real Unity 6 assemblies.
+       dotnet build unity/Tests/Virit.Editor.Compile -p:UnityManaged=<Editor/Data/Managed/UnityEngine> -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <LangVersion>9.0</LangVersion>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <NoWarn>CS0649;CS0414</NoWarn>
+    <DefineConstants>$(DefineConstants);UNITY_EDITOR;UNITY_6000_0_OR_NEWER</DefineConstants>
+  </PropertyGroup>
+  <Target Name="NeedUnity" BeforeTargets="ResolveAssemblyReferences" Condition="'$(UnityManaged)' == ''">
+    <Error Text="Set -p:UnityManaged=&lt;Unity&gt;/Editor/Data/Managed/UnityEngine" />
+  </Target>
+  <ItemGroup>
+    <Compile Include="../../Assets/Virit/Core/**/*.cs" />
+    <Compile Include="../../Assets/Virit/Game/**/*.cs" />
+    <Compile Include="../../Assets/Virit/Editor/**/*.cs" />
+    <Reference Include="$(UnityManaged)/UnityEngine.*Module.dll;$(UnityManaged)/UnityEditor.*Module.dll;$(UnityManaged)/UnityEditor.dll" Condition="'$(UnityManaged)' != ''" />
+  </ItemGroup>
+</Project>

@@ -18,6 +18,34 @@ namespace Virit.Game
 
         public static GameObject Build(World world, Ground g, Transform parent, string quality)
         {
+            Geometry(world, g, quality, out var k1, out var k2);
+            var root = new GameObject("Virit");
+            root.transform.SetParent(parent, false);
+            if (k1.Count > 0)
+            {
+                var fieldMat = new Material(Mats.VeinsShader);
+                fieldMat.SetColor("_Color", Pal.Hex("#3b0c4c"));
+                fieldMat.SetColor("_Glow", new Color(0.62f, 0.17f, 1f));
+                fieldMat.SetFloat("_Smooth", 0.76f);
+                fieldMat.SetFloat("_Shard", 0);
+                var go = MeshKit.Spawn("veins", k1.Build("veins", true, true), fieldMat, root.transform, false);
+                go.GetComponent<MeshRenderer>().receiveShadows = true;
+            }
+            if (k2.Count > 0)
+            {
+                var shardMat = new Material(Mats.VeinsShader);
+                shardMat.SetColor("_Color", Pal.Hex("#7a32b8"));
+                shardMat.SetColor("_Glow", new Color(0.66f, 0.24f, 1f));
+                shardMat.SetFloat("_Smooth", 0.88f);
+                shardMat.SetFloat("_Shard", 1);
+                MeshKit.Spawn("crystals", k2.Build("crystals", true), shardMat, root.transform, quality != "low");
+            }
+            return root;
+        }
+
+        // vein ridges (k1) and crystal clusters (k2) over the green zones
+        public static void Geometry(World world, Ground g, string quality, out MeshKit k1, out MeshKit k2)
+        {
             var map = world.Map; int n = map.W;
             var rand = new Mulberry32(map.Seed ^ 0xc0ffeeu);
             bool InField(double X, double Z)
@@ -65,16 +93,8 @@ namespace Virit.Game
                 }
             }
 
-            var root = new GameObject("Virit");
-            root.transform.SetParent(parent, false);
-            var fieldMat = new Material(Mats.VeinsShader);
-            fieldMat.SetColor("_Color", Pal.Hex("#3b0c4c"));
-            fieldMat.SetColor("_Glow", new Color(0.62f, 0.17f, 1f));
-            fieldMat.SetFloat("_Smooth", 0.76f);
-            fieldMat.SetFloat("_Shard", 0);
-
             // vein ridges
-            var k1 = new MeshKit();
+            k1 = new MeshKit();
             var col = Pal.V(Color.white);
             foreach (var v in veins)
             {
@@ -106,14 +126,8 @@ namespace Virit.Game
                         else { k1.Tri(a, a + 1, b); k1.Tri(a + 1, b + 1, b); }
                     }
             }
-            if (k1.Count > 0)
-            {
-                var go = MeshKit.Spawn("veins", k1.Build("veins", true, true), fieldMat, root.transform, false);
-                go.GetComponent<MeshRenderer>().receiveShadows = true;
-            }
-
             // crystal clusters on the knots
-            var k2 = new MeshKit();
+            k2 = new MeshKit();
             foreach (var kn in knots)
             {
                 if (rand.Next() > 0.55) continue;
@@ -128,20 +142,10 @@ namespace Virit.Game
                     double spin = rand.Next() * Math.PI;
                     double hgt = (i > 0 ? 0.14 + rand.Next() * 0.2 : 0.3 + rand.Next() * 0.18) * big, rad = hgt * (0.14 + rand.Next() * 0.06);
                     var basePt = new Vector3(x, g.HeightAt(x, z) - 0.03f, z);
-                    var rot = Quaternion.Euler((float)(Math.Sin(a) * lean * Mathf.Rad2Deg), (float)(spin * Mathf.Rad2Deg), (float)(-Math.Cos(a) * lean * Mathf.Rad2Deg));
+                    var rot = Pal.Euler((float)(Math.Sin(a) * lean), (float)spin, (float)(-Math.Cos(a) * lean));
                     Shard(k2, basePt, rot, (float)rad, (float)hgt, new Vector3(kn.x, basePt.y, kn.y));
                 }
             }
-            if (k2.Count > 0)
-            {
-                var shardMat = new Material(Mats.VeinsShader);
-                shardMat.SetColor("_Color", Pal.Hex("#7a32b8"));
-                shardMat.SetColor("_Glow", new Color(0.66f, 0.24f, 1f));
-                shardMat.SetFloat("_Smooth", 0.88f);
-                shardMat.SetFloat("_Shard", 1);
-                MeshKit.Spawn("crystals", k2.Build("crystals", true), shardMat, root.transform, quality != "low");
-            }
-            return root;
         }
 
         // a hexagonal crystal: a prism with a pointed top, flat-shaded; uv0.y = height fraction,

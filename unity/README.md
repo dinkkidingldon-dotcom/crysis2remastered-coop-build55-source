@@ -7,8 +7,8 @@
 | Часть | Где | Проверено |
 |---|---|---|
 | Симуляция и ИИ (карта, рельеф, пути, мир, бой, экономика, паутина, ИИ) | `Assets/Virit/Core` | **Да.** C# повторяет JS бит в бит. Тесты сравнивают карты, рельеф, пути и 6 полных матчей ИИ против ИИ с эталоном из JS. |
-| Графика, HUD, меню, ввод, звук | `Assets/Virit/Game`, `Assets/Virit/Resources/Shaders` | **Только компиляция** (через `dotnet` с эталонными сборками UnityEngine). В редакторе Unity **ещё не запускалось**. |
-| Настройка проекта и сборка | `Assets/Virit/Editor` | **Не компилировалось** (в облаке нет UnityEditor.dll). |
+| Графика, HUD, меню, ввод, звук | `Assets/Virit/Game`, `Assets/Virit/Resources/Shaders` | **Компилируется настоящими сборками Unity 6.** Вне движка прогнаны части, которым движок не нужен: земля, руины, жилы и кристаллы на всех 12 регионах (сетки без битых индексов и NaN), тексты на обоих языках, минуты игры ИИ против ИИ. Отрисовка, шейдеры, интерфейс и импорт моделей в редакторе Unity **ещё не запускались**. |
+| Настройка проекта и сборка | `Assets/Virit/Editor` | **Компилируется настоящими сборками Unity 6.** В редакторе не запускалось. |
 
 При первом запуске в Unity возможны ошибки. Если что-то не так, пришлите текст из окна Console. Скорее всего могут подвести:
 
@@ -46,7 +46,7 @@
   ```
 
 - **GitHub Actions:** `.github/workflows/virit-unity.yml`.
-  - Всегда гоняет тесты ядра и проверку компиляции.
+  - Всегда гоняет тесты ядра, компиляцию настоящими сборками Unity 6 и прогон геометрии.
   - APK собирает через GameCI, только когда в репозитории есть секреты `UNITY_LICENSE`, `UNITY_EMAIL`, `UNITY_PASSWORD` (Settings → Secrets and variables → Actions). Как получить файл лицензии, написано в документации GameCI (game.ci, раздел Activation).
 - **Google Play:** нужен AAB, а базовый модуль ограничен 150 МБ. Модели больше, так что для Play придётся настроить Play Asset Delivery. Это ещё не сделано.
 
@@ -77,10 +77,20 @@
 
 ```
 dotnet test unity/Tests/Virit.Core.Tests       # ядро против эталона из JS
-dotnet build unity/Tests/Virit.Game.Compile    # компиляция игровых скриптов
+dotnet build unity/Tests/Virit.Game.Compile    # быстрая компиляция игровых скриптов (сборки Unity 2021 из NuGet)
 node unity/Tests/parity/dump.mjs               # пересоздать эталон после правок в virit/src
 node unity/Tests/parity/strings.mjs            # пересоздать Strings.cs из virit/src/i18n.js
 ```
+
+Проверка настоящими сборками Unity 6. Лицензия и сам Unity не нужны:
+
+```
+unity/Tests/fetch-unity-managed.sh             # достаёт Editor/Data/Managed/UnityEngine из публичного образа GameCI (качает ~5 ГБ, на диск пишет ~100 МБ)
+dotnet build unity/Tests/Virit.Editor.Compile -p:UnityManaged=$PWD/unity/Tests/.unity-managed
+dotnet run --project unity/Tests/Virit.Game.Check -p:UnityManaged=$PWD/unity/Tests/.unity-managed
+```
+
+С установленным Unity вместо скачивания можно указать его папку, например `-p:UnityManaged="C:/Program Files/Unity/Hub/Editor/6000.0.23f1/Editor/Data/Managed/UnityEngine"`.
 
 ## Модели и авторы
 

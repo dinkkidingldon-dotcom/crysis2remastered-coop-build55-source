@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The game scripts against the real Unity 6 assemblies, and a run of what works without the
+       engine: ground, ruins and virit geometry for every region, strings, a few minutes of AI play.
+       dotnet run -project unity/Tests/Virit.Game.Check -p:UnityManaged=<Editor/Data/Managed/UnityEngine>
+       (unity/Tests/fetch-unity-managed.sh fetches that folder from the GameCI editor image) -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>9.0</LangVersion>
+    <Nullable>disable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <NoWarn>CS0649;CS0414</NoWarn>
+    <DefineConstants>$(DefineConstants);UNITY_6000_0_OR_NEWER</DefineConstants>
+  </PropertyGroup>
+  <Target Name="NeedUnity" BeforeTargets="ResolveAssemblyReferences" Condition="'$(UnityManaged)' == ''">
+    <Error Text="Set -p:UnityManaged=&lt;Unity&gt;/Editor/Data/Managed/UnityEngine" />
+  </Target>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="../../Assets/Virit/Core/**/*.cs" />
+    <Compile Include="../../Assets/Virit/Game/**/*.cs" />
+    <Reference Include="$(UnityManaged)/UnityEngine.*Module.dll" Condition="'$(UnityManaged)' != ''" />
+  </ItemGroup>
+</Project>

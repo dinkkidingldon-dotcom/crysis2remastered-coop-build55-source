@@ -189,6 +189,17 @@ namespace Virit.Game
             var mat = Mats.World();
             mat.SetFloat("_DetailAmt", 0.55f);
             mat.SetFloat("_DetailScale", 1.1f);
+            foreach (var kv in Geometry(g))
+            {
+                if (kv.Value.Count == 0) continue;
+                MeshKit.Spawn("chunk" + kv.Key, kv.Value.Build("city" + kv.Key), mat, root.transform, true);
+            }
+            return root;
+        }
+
+        // the ruins merged per chunk of the map
+        public static Dictionary<int, MeshKit> Geometry(Ground g)
+        {
             var chunks = new Dictionary<int, MeshKit>();
             var all = new List<Structure>(g.Map.Structures);
             all.AddRange(g.Outer);
@@ -199,12 +210,7 @@ namespace Virit.Game
                 if (!chunks.TryGetValue(key, out var k)) chunks[key] = k = new MeshKit();
                 AddStructure(k, s, g);
             }
-            foreach (var kv in chunks)
-            {
-                if (kv.Value.Count == 0) continue;
-                MeshKit.Spawn("chunk" + kv.Key, kv.Value.Build("city" + kv.Key), mat, root.transform, true);
-            }
-            return root;
+            return chunks;
         }
     }
 }

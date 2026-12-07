@@ -16,7 +16,23 @@ namespace Virit.Game
         }
 
         static bool? linear;
-        public static bool Linear => linear ?? (linear = QualitySettings.activeColorSpace == ColorSpace.Linear).Value;
+        public static bool Linear
+        {
+            get => linear ?? (linear = ProjectIsLinear()).Value;
+            set => linear = value;
+        }
+
+        // apart, so that code using Pal also runs outside the engine once Linear is set
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static bool ProjectIsLinear() => QualitySettings.activeColorSpace == ColorSpace.Linear;
+
+        // Quaternion.Euler (z, then x, then y; radians) in plain maths, so mesh building also runs
+        // outside the engine (the geometry tests)
+        public static Quaternion Euler(float x, float y, float z)
+        {
+            Quaternion Axis(float a, float ax, float ay, float az) { float s = Mathf.Sin(a / 2); return new Quaternion(ax * s, ay * s, az * s, Mathf.Cos(a / 2)); }
+            return Axis(y, 0, 1, 0) * Axis(x, 1, 0, 0) * Axis(z, 0, 0, 1);
+        }
 
         // vertex colours are not converted by the engine: do it for a linear-space project
         public static Color32 V(Color c, float glow = 0)

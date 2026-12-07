@@ -20,3 +20,5 @@
 # test build output
 /Tests/**/bin/
 /Tests/**/obj/
+# Unity assemblies fetched for the compile checks
+/Tests/.unity-managed/

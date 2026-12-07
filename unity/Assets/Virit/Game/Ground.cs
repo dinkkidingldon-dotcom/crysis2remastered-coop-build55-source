@@ -246,9 +246,18 @@ namespace Virit.Game
         // the painted ground over the extended area (also the minimap picture)
         Texture2D BuildTexture(int maxSide)
         {
+            var outPx = PaintGround(maxSide, out int tw, out int th);
+            var tex = new Texture2D(tw, th, TextureFormat.RGBA32, true) { name = "virit-ground", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear, anisoLevel = 8 };
+            tex.SetPixels32(outPx);
+            tex.Apply(true, false);
+            return tex;
+        }
+
+        public Color32[] PaintGround(int maxSide, out int tw, out int th)
+        {
             int px = PX;
             while (W * px > maxSide && px > 2) px /= 2;
-            int tw = W * px, th = H * px;
+            tw = W * px; th = H * px;
             const int CR = 4;
             int CW = W * CR + 1, CH = H * CR + 1;
             var grid = new Color[CW * CH];
@@ -282,10 +291,7 @@ namespace Virit.Game
                     outPx[py * tw + pxx] = new Color(c.r * k, c.g * k, c.b * k, 1);
                 }
             }
-            var tex = new Texture2D(tw, th, TextureFormat.RGBA32, true) { name = "virit-ground", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear, anisoLevel = 8 };
-            tex.SetPixels32(outPx);
-            tex.Apply(true, false);
-            return tex;
+            return outPx;
         }
 
         public void Build(Transform parent, string quality)

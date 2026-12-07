@@ -159,7 +159,9 @@ namespace Virit.Game
                 for (int i = 0; i < Settings_.Length; i++)
                     if (Seg(Strings.T(Q[i]), s.Quality == Settings_[i])) { s.Quality = Settings_[i]; g.Save(); g.ApplyQuality(); gfxHint = true; g.Sfx.Play("click"); }
                 GUILayout.EndHorizontal();
-                if (gfxHint) GUILayout.Label(Strings.T("gfxRestart"), S.SmallDim);
+                // always laid out (empty when hidden): a control that appears in the middle of a
+                // click event would not match the layout pass
+                GUILayout.Label(gfxHint ? Strings.T("gfxRestart") : " ", S.SmallDim);
                 GUILayout.FlexibleSpace();
                 if (GUILayout.Button(Strings.T("close"), S.Primary, GUILayout.Height(46))) { g.Sfx.Play("click"); g.ShowPage(g.State == "menu" ? "menu" : "pause"); }
             });

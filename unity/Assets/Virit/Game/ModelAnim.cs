@@ -75,8 +75,13 @@ namespace Virit.Game
                     foreach (var c in all) if (c.name == n) { a.clips[kv.Key] = c; break; }
                 }
                 if (a.clips.Count == 0) return null;
+                // the clips' curve paths start at the glTF scene root: the instance under our wrapper
                 var animator = model.GetComponentInChildren<Animator>();
-                if (animator == null) animator = model.AddComponent<Animator>();
+                if (animator == null)
+                {
+                    var root = model.transform.childCount > 0 ? model.transform.GetChild(0).gameObject : model;
+                    animator = root.AddComponent<Animator>();
+                }
                 animator.applyRootMotion = false;
                 a.graph = PlayableGraph.Create("virit-anim");
                 a.graph.SetTimeUpdateMode(DirectorUpdateMode.GameTime);
